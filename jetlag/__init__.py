@@ -35,7 +35,7 @@ from .executor.strategies import (
 )
 from .types import Chunk, Observation
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "Backend",
