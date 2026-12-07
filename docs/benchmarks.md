@@ -1,0 +1,221 @@
+# Benchmarks
+
+Full results behind the summary in the [README](../README.md). Raw per-episode CSVs are in
+[`benchmarks/results/`](../benchmarks/results/), and each analysis script regenerates its tables in
+[`benchmarks/figures/`](../benchmarks/figures/).
+
+- [Methodology](#methodology)
+- [Metrics](#metrics)
+- [ACT on ALOHA](#act-on-aloha)
+- [Diffusion Policy on Push-T](#diffusion-policy-on-push-t)
+- [Scripted gripper in MuJoCo](#scripted-gripper-in-mujoco)
+- [Simulation model](#simulation-model)
+
+## Methodology
+
+- **Validation before comparison.** Each learned policy is first run under the protocol it was
+  published with, and must reproduce its published success rate (Wilson 95% interval) before any
+  strategy comparison is reported.
+- **Pre-specified analysis.** For every benchmark, the thresholds, test families and corrections
+  were fixed before the episodes were run.
+- **Paired seeds.** Every strategy and latency runs on the same seeds, so differences are compared
+  episode by episode (exact McNemar) rather than between independent samples.
+- **Multiple comparisons.** p-values are Holm-corrected within each family of tests; only corrected
+  results are called significant.
+- **Pinned checkpoints.** Policies load fixed Hugging Face Hub revisions, so results refer to exact
+  weights.
+
+## Metrics
+
+Computed per episode by `jetlag.metrics` and averaged over episodes.
+
+| metric | definition | unit | better |
+|---|---|---|---|
+| **success** | ALOHA: gym-aloha's staged reward reaches its maximum (cube grasped, transferred and held) at any tick. Push-T: gym-pusht's rule, block covers > 95% of the goal at any tick. Gripper: the cube rises ≥ 5 cm above its resting height and stays there for 10 consecutive ticks. | fraction of episodes | higher |
+| **jerk** | Root mean square of the third difference of the *executed* actions, times rate³: `sqrt(mean_t ‖Δ³a_t‖²) · f³`. Whole-episode smoothness. | action units / s³ | lower |
+| **seam jump** | At each tick where a new chunk takes over: distance from the executed action to the straight-line continuation of the previous two, `‖a_t − (2a_{t−1} − a_{t−2})‖`. Constant-velocity motion scores 0. | action units | lower |
+| **stalls** | Ticks on which no chunk covered the current tick, so the last action was held. | ticks | lower |
+| **L_max** | The largest tested latency at which a monotone (isotonic) fit of success stays ≥ τ, with a bootstrap interval. τ = 0.80 absolute, and τ_rel = 0.9 × the strategy's own 0 ms success. | ms | higher |
+
+On ALOHA, jerk and seam use all 14 joint channels. In the gripper benchmark they use the hand's
+position only, since the gripper channel steps open-to-closed once per episode. Episodes end on
+success; jerk and seam are per-tick averages, so short and long episodes are comparable.
+
+Success intervals are Wilson 95%. Differences use an exact McNemar test on paired seeds (or a
+two-proportion z-test for independent samples), Holm-corrected within each pre-registered family.
+
+## ACT on ALOHA
+
+![Strategy vs inference latency, ACT on ALOHA](../benchmarks/figures/aloha_sweep.png)
+
+`lerobot/act_aloha_sim_transfer_cube_human` on `gym_aloha/AlohaTransferCube-v0`, 400-step episodes,
+50 Hz, chunk 100, `k = 20`. 1,290 episodes pooled from three disjoint seed sets run on different
+machines (n = 120 per cell at 0 and 500 ms; 70 at 200 ms, 120 for open loop), checked for agreement
+cell by cell. One request is in flight at a time, so the effective replan interval is
+`max(k, latency)`.
+
+**Validation.** Open loop at 0 ms reproduces the checkpoint's published success:
+**81/100 [0.72, 0.88]** against 0.83.
+
+| strategy | success @ 0 ms | @ 200 ms | @ 500 ms | jerk @ 500 ms | seam @ 500 ms |
+|---|---|---|---|---|---|
+| open loop | **0.82** [0.74, 0.88] | 0.72 [0.64, 0.80] | 0.57 [0.49, 0.66] | 15732 | 0.486 |
+| receding horizon | 0.66 [0.57, 0.74] | 0.63 [0.51, 0.73] | 0.11 [0.06, 0.18] | 34373 | 0.470 |
+| temporal ensemble | 0.77 [0.68, 0.83] | 0.80 [0.69, 0.88] | 0.74 [0.66, 0.81] | 8092 | 0.094 |
+| latency-aware blend | 0.76 [0.67, 0.83] | **0.86** [0.76, 0.92] | **0.76** [0.67, 0.83] | **5291** | **0.017** |
+
+Significant after Holm correction over 18 pairwise comparisons:
+
+- At 500 ms, receding horizon is below every other strategy: −0.65 vs blending, −0.63 vs
+  ensembling, −0.47 vs open loop.
+- At 500 ms, blending beats open loop by 0.18.
+- At 200 ms, receding horizon is below blending by 0.23.
+- Blending's seam jump is 27× smaller than receding horizon's at 500 ms.
+
+At 0 ms no difference is significant; open loop, the protocol the checkpoint was evaluated with, is
+nominally best. Ensembling and blending never differ in success.
+
+![All four strategies on one ALOHA episode at 500 ms latency](../benchmarks/figures/aloha_500ms_seed8.gif)
+
+One episode, every strategy, 500 ms latency, real time ([mp4](../benchmarks/figures/aloha_500ms_seed8.mp4)).
+Open loop misses the cube; receding horizon grasps it but never completes the handover; ensembling
+and blending complete it. Seed 8 is representative: receding horizon fails on 107 of 120 seeds at
+this latency, and this episode's jerk is near the median. Each outcome is checked against the
+benchmark CSV at render time (`scripts/make_video.py`).
+
+### Latency tolerance, 0-1000 ms
+
+![Success against latency from 0 to 1000 ms, with isotonic fits](../benchmarks/figures/aloha_latency_tolerance.png)
+
+Every strategy from 0 to 1000 ms in 100 ms steps, 50 seeds per point (2,200 episodes).
+
+| strategy | L_max, τ = 0.80 | L_max, τ_rel |
+|---|---|---|
+| open loop | 100 ms [below, 200] | 200 ms [0, 400] |
+| receding horizon | never reaches 0.80 | 200 ms [0, 300] |
+| temporal ensemble | never reaches 0.80 | **600 ms** [0, 600] |
+| latency-aware blend | **300 ms** [below, 500] | **500 ms** [100, 900] |
+
+Brackets are 95% bootstrap intervals; at 50 episodes per point L_max is resolved to a few hundred
+milliseconds. Beyond about 600 ms every strategy degrades; at 1000 ms none reaches 0.35.
+
+### Variable latency
+
+Per-request latency drawn from a lognormal (mean 200 or 500 ms, spread 0.5 or 1.0), on the same
+seeds as the constant-latency run, compared episode by episode (exact McNemar, Holm over 16).
+
+| at a 500 ms mean | constant | spread 0.5 | spread 1.0 |
+|---|---|---|---|
+| open loop | 0.56 | 0.46 | 0.50 |
+| receding horizon | 0.10 | **0.50** | **0.54** |
+| temporal ensemble | 0.72 | 0.64 | 0.60 |
+| latency-aware blend | 0.78 | 0.70 | 0.56 |
+
+Jitter **rescues** receding horizon (0.10 → 0.54, corrected p = 0.001). The other strategies lose
+ground under heavy jitter, and at spread 1.0 all four sit between 0.50 and 0.60.
+
+### The receding-horizon cliff and `request_delay`
+
+Receding horizon collapses where latency reaches the replan interval: 0.56 at 300 ms, 0.14 at
+400 ms (= 20 ticks = `k`). Two candidate mechanisms were tested with pre-registered predictions,
+50 paired seeds per cell ([full tables](../benchmarks/figures/receding_horizon.md)):
+
+| receding horizon, `k = 20` | 300 ms | 400 ms | 500 ms | 600 ms |
+|---|---|---|---|---|
+| no wait | 0.56 | 0.14 | 0.10 | 0.30 |
+| **fixed 5-tick wait** before each request | 0.68 | **0.64** | **0.62** | **0.64** |
+| random 0-10-tick wait | 0.72 | **0.58** | **0.58** | **0.56** |
+
+Bold: significant against no wait after Holm correction (p ≤ 0.013). A fixed wait helps as much as
+a random one, so irregular timing is not the mechanism; a wait never makes a chunk fresher, so
+freshness is not either. The cliff moves with `k` (at `k = 30` it falls between 500 and 600 ms,
+p = 0.010), so it is tied to the replan schedule. In practice, `RecedingHorizon(request_delay=5)`
+recovers most of the loss at 400-600 ms, though not up to blending (0.74-0.78). Replan interval
+matters even without latency: at 0 ms, receding horizon gets 0.08 at `k = 10`, 0.66 at `k = 20`
+and 0.86 at `k = 30`.
+
+### LeRobot's merge
+
+LeRobot 0.7's `aligned` merge, ported as `LeRobotAlignedMerge`, under the same harness and seeds.
+Its default (`blend_steps = 0`) is receding horizon. Best setting found
+(`blend_steps = 20, blend_weight = 0.5`):
+
+| | 0 ms | 200 ms | 400 ms | 500 ms | 700 ms | jerk @ 500 ms |
+|---|---|---|---|---|---|---|
+| LeRobot aligned merge, 20 steps, w 0.5 | 0.82 | 0.78 | 0.82 | 0.42 | 0.30 | 21075 |
+| latency-aware blend | 0.80 | 0.82 | 0.74 | **0.78** | **0.60** | **5357** |
+
+Level up to 400 ms. Beyond it, latency-aware blending is ahead at 500 ms (+0.36, Holm p = 0.006)
+and 700 ms (+0.30, p = 0.030), against all three LeRobot settings tried (Holm over 30). LeRobot's
+merge has 2-4× the jerk at every latency. Enabling its blending is clearly worthwhile: 20 steps lift
+it from 0.14 to 0.82 at 400 ms.
+
+## Diffusion Policy on Push-T
+
+![Success vs latency, Diffusion Policy on Push-T](../benchmarks/figures/pusht_latency_tolerance.png)
+
+`lerobot/diffusion_pusht` (pinned revision) on `gym_pusht/PushT-v0`: a diffusion sampler, a 2-D
+action, 10 Hz (one tick = 100 ms), 15-action chunks, `k = 8` (LeRobot's own replan interval).
+Five strategies × 8 latencies × 50 paired seeds.
+
+**Validation.** Receding horizon `k = 8` at 0 ms, LeRobot's protocol: **60/100 [0.50, 0.69]**
+against the published 0.654 (LeRobot's own `lerobot-eval` gives 61/100 on the same setup).
+
+| strategy | 0 ms | 100 | 200 | 300 | 400 | 500 | 600 | 700 ms |
+|---|---|---|---|---|---|---|---|---|
+| open loop | **0.70** | 0.46 | 0.52 | 0.52 | 0.44 | 0.52 | 0.48 | 0.40 |
+| receding horizon | 0.66 | **0.74** | 0.60 | **0.68** | **0.68** | **0.58** | 0.40 | 0.34 |
+| temporal ensemble | 0.58 | 0.58 | 0.50 | 0.62 | 0.44 | 0.44 | 0.44 | 0.34 |
+| latency-aware blend | 0.52 | 0.62 | **0.68** | **0.68** | 0.52 | **0.58** | 0.40 | 0.34 |
+| LeRobot's merge | 0.62 | 0.66 | 0.50 | 0.52 | 0.48 | 0.46 | 0.36 | 0.34 |
+
+No pairwise success difference is significant (18 primary + 16 secondary McNemar tests, Holm; the
+smallest adjusted p is 0.78). At n = 50 the design detects differences of about 0.25. Receding
+horizon, the weakest strategy on ALOHA under fixed delay, matches blending to 500 ms here.
+
+| jerk (px/s³) | 0 ms | 200 ms | 400 ms |
+|---|---|---|---|
+| open loop | 8476 | 18257 | 27492 |
+| receding horizon | 8487 | 16796 | 23540 |
+| temporal ensemble | 17744 | 20615 | 23105 |
+| latency-aware blend | **6294** | **6960** | **10479** |
+| LeRobot's merge | 19588 | 20432 | 22122 |
+
+Blending is the smoothest wherever chunks overlap. Temporal ensembling and LeRobot's merge have
+about twice receding horizon's jerk even at 0 ms, consistent with averaging across different
+sampled plans (descriptive, not tested). At 700 ms every replanning strategy produces identical
+episodes: a 15-action chunk executed 8 at a time leaves no overlap. Full tables and L_max:
+[benchmarks/figures/pusht.md](../benchmarks/figures/pusht.md).
+
+## Scripted gripper in MuJoCo
+
+![Chunk execution under inference latency, scripted gripper](../benchmarks/figures/gripper_sweep.png)
+
+A floating gripper picking up a cube, driven by a scripted chunk policy (a smooth reference path
+plus a per-chunk deviation growing with lead time). 4 strategies × 5 latencies × 200 seeds = 4,000
+episodes; runs on a laptop CPU and is reproduced episode by episode by `scripts/reproduce.py`.
+
+| strategy | success @ 0 ms | @ 200 ms | @ 500 ms | jerk | seam jump |
+|---|---|---|---|---|---|
+| open loop | 0.395 | 0.255 | 0.145 | 526 | 0.047 |
+| receding horizon | **1.000** | 0.755 | 0.415 | 322 | 0.018 |
+| temporal ensemble | 0.940 | 0.820 | 0.415 | 288 | 0.007 |
+| latency-aware blend | 0.895 | **0.860** | **0.465** | **14** | **0.0008** |
+
+Blending cuts jerk 20-40× and seam discontinuity 20× at every latency. On success it trades: at
+0 ms receding horizon solves every episode and blending is lower (−0.105, p < 0.0001), because
+fading into a new chunk only adds lag when there is no delay; by 200 ms that reverses (+0.105,
+p = 0.008). The scripted policy is unimodal, so it is a test of the executor, not a stand-in for
+learned policies: its ranking differs from both real benchmarks above.
+
+## Simulation model
+
+jetlag measures execution strategies under latency it controls exactly:
+
+- `Executor.step()` calls the policy synchronously and withholds the chunk for the configured
+  number of ticks, so every run is repeatable to the episode. For deployment on hardware, use the
+  chosen strategy in a runtime built for it, such as LeRobot's async inference.
+- Latency is constant, lognormal and independent per request, or replayed from a measured trace.
+- One request is in flight at a time and is never cancelled; every strategy waits for it.
+- Blends are linear (or smoothstep) in action space, with slerp for quaternions; they respect box
+  joint limits but do not bound velocity or check collisions.

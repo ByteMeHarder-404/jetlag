@@ -1,0 +1,198 @@
+# jetlag
+
+**Choose and tune how to run an action-chunking robot policy under inference latency.**
+
+[![CI](https://github.com/ByteMeHarder-404/jetlag/actions/workflows/ci.yml/badge.svg)](https://github.com/ByteMeHarder-404/jetlag/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/ByteMeHarder-404/jetlag/blob/main/pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/ByteMeHarder-404/jetlag/blob/main/LICENSE)
+
+Policies like ACT, Diffusion Policy and VLAs predict a *chunk* of future actions per inference
+call. On a real system, inference takes time while the robot keeps moving, so every deployment has
+to decide when to re-query, how to account for the ticks that pass during inference, and how to
+join each new chunk to the one already executing. Those choices change task success and motion
+quality, and the right ones depend on the policy and the latency.
+
+jetlag makes that decision measurable. Give it your policy, your simulator and your latency (a
+number, a distribution, or a trace recorded on your hardware) and it reports which execution
+strategy holds up, how much latency each one tolerates, and how confident that answer is.
+
+![ACT on ALOHA at 500 ms latency: open loop, receding horizon, temporal ensembling and latency-aware blending on the same episode](https://raw.githubusercontent.com/ByteMeHarder-404/jetlag/main/benchmarks/figures/aloha_500ms_seed8.gif)
+
+<sub>Same policy, same episode, 500 ms inference latency. Only the execution strategy differs.</sub>
+
+## Highlights
+
+- **Tuner.** `jetlag.tune` sweeps latency for every strategy, estimates L_max (the latency each
+  tolerates) with bootstrap intervals, and recommends a strategy for your target latency from paired
+  seeds, stating when the data cannot separate the candidates.
+- **Five strategies, one interface.** Open loop, receding horizon, temporal ensembling, latency-aware
+  blending, and a port of LeRobot 0.7's aligned merge, all swappable behind one `Executor`.
+- **Realistic latency.** Constant, lognormal jitter, or replay of measured traces.
+- **Any policy.** Anything that maps an observation to a chunk: LeRobot checkpoints (ACT and
+  Diffusion Policy backends included), your own model, or a remote API.
+- **Validated on real policies.** Benchmarks on LeRobot ACT (ALOHA) and Diffusion Policy (Push-T),
+  each reproducing the checkpoint's published success rate before any comparison.
+- **Statistics built in.** Wilson intervals, isotonic fits, bootstrap, and exact paired tests with
+  multiple-comparison correction; every benchmark analysis was specified before its data.
+- **Lightweight core.** The library depends only on NumPy; the test suite runs offline.
+
+## Key results
+
+| | ACT on ALOHA, 500 ms | Diffusion Policy on Push-T, 500 ms |
+|---|---|---|
+| open loop | 0.57 | 0.52 |
+| receding horizon | 0.11 | **0.58** |
+| temporal ensembling | 0.74 | 0.44 |
+| latency-aware blending | **0.76** | **0.58** |
+| LeRobot aligned merge (blending on) | 0.42 | 0.46 |
+
+- **On ACT/ALOHA, the strategy decides the outcome.** At 500 ms, receding horizon collapses to 0.11
+  while blending holds 0.76 (Holm-corrected p < 0.001), with 27× smaller seams. Blending also stays
+  ahead of LeRobot's merge beyond 400 ms (+0.36 at 500 ms).
+- **On Diffusion Policy/Push-T, the ranking changes.** Receding horizon matches blending to 500 ms,
+  and no strategy is significantly ahead on success.
+- **Blending is consistently the smoothest.** Lowest jerk on every benchmark, at every latency where
+  chunks overlap; on the diffusion policy, averaging strategies show about 2× the jerk of plain
+  replanning.
+
+The best strategy is policy-specific, which is why jetlag measures it on your policy rather than
+prescribing one. Full results: [docs/benchmarks.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md).
+
+## Installation
+
+```bash
+pip install jetlag
+```
+
+From source, with optional extras:
+
+```bash
+git clone https://github.com/ByteMeHarder-404/jetlag && cd jetlag
+pip install -e .                  # core: NumPy only
+pip install -e ".[sim,plot]"      # MuJoCo gripper benchmark, figures
+pip install -e ".[api]"           # remote-API backend
+pip install -e ".[dev]"           # pytest, ruff
+```
+
+The ALOHA and Push-T presets use LeRobot 0.7: `pip install "lerobot[dataset]" gym-aloha` or
+`pip install "lerobot[dataset,diffusion]" gym-pusht`. Python 3.10+.
+
+## Quickstart
+
+Tune on a built-in preset:
+
+```bash
+python -m jetlag.tune --preset gripper --target 300                 # constant 300 ms
+python -m jetlag.tune --preset gripper --target-jitter 300 0.5      # lognormal, mean 300 ms
+python -m jetlag.tune --preset aloha --target-trace latencies.csv   # measured, one ms per line
+```
+
+Tune on your own policy and simulator:
+
+```python
+from jetlag.tune import tune, Trace
+
+report = tune(env, backend_for,                      # backend_for: seed -> your policy
+              target=Trace.from_file("latencies.csv"),
+              latencies_ms=range(0, 1001, 100), episodes=40)
+print(report.to_markdown())                          # recommendation, L_max, full curves
+report.plot("tolerance.png")
+```
+
+Example output on the gripper preset (lognormal 300 ms, spread 0.5, 40 paired seeds):
+
+| strategy | success [95%] | jerk |
+|---|---|---|
+| open loop | 0.15 [0.07, 0.29] | 538.5 |
+| receding horizon | 0.55 [0.40, 0.69] | 565.6 |
+| temporal ensemble | 0.68 [0.52, 0.80] | 434.4 |
+| **latency-aware blend (recommended)** | 0.72 [0.57, 0.84] | **45.95** |
+
+> latency_aware_blend has the highest success and is also the smoothest of the strategies
+> statistically tied with it (latency_aware_blend, receding_horizon, temporal_ensemble).
+
+## Bring your own policy
+
+A backend is one method: return a `(horizon, action_dim)` chunk whose first action is meant for
+`obs.tick`. The executor handles timing, requests and stitching.
+
+```python
+import numpy as np
+from jetlag import Backend, Executor, Observation, LatencyAwareBlend
+
+class MyPolicy(Backend):
+    horizon, action_dim, rate_hz = 50, 7, 50.0
+
+    def predict(self, obs: Observation) -> np.ndarray:
+        chunk = my_model(obs.state, obs.image)   # your network
+        return self._check(chunk)                # validates shape and finiteness
+
+executor = Executor(MyPolicy(), LatencyAwareBlend(k=10, window=16), latency=10)  # 10 ticks = 200 ms
+for t in range(n_ticks):
+    action = executor.step(Observation(tick=t, state=state, image=frame))
+    state, frame = sim.step(action)
+```
+
+`latency` is a tick count or a function `tick -> ticks`. Policies that condition on observation
+history can override `Backend.observe`, which the executor calls on every tick.
+
+## Strategies
+
+| strategy | class | behaviour |
+|---|---|---|
+| Open loop | `OpenLoop` | Execute the whole chunk, then request the next. |
+| Receding horizon | `RecedingHorizon(k, request_delay=0)` | Re-query every `k` ticks; switch to the new chunk when it arrives, aligned to the current tick. |
+| Temporal ensembling | `TemporalEnsemble(k, m, guard=None)` | Average all chunks covering the current tick, weighted toward the newest; optional guard that follows the new chunk alone when it disagrees. |
+| Latency-aware blending | `LatencyAwareBlend(k, window)` | Keep executing the committed plan, then crossfade into the new chunk over `window` ticks. |
+| LeRobot aligned merge | `LeRobotAlignedMerge(k, blend_steps, blend_weight)` | Port of LeRobot 0.7's `aligned` merge with constant-weight blending. |
+
+All strategies work in Euclidean action spaces and, through `PoseSpace`, with quaternion
+orientation (slerp).
+
+## Benchmarks
+
+| benchmark | policy | episodes | details |
+|---|---|---|---|
+| ALOHA cube transfer | `lerobot/act_aloha_sim_transfer_cube_human` | 1,290 sweep + 2,200 curve + jitter, `request_delay` and merge studies | [ACT on ALOHA](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md#act-on-aloha) |
+| Push-T | `lerobot/diffusion_pusht` | 100 validation + 2,000 grid | [Diffusion Policy on Push-T](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md#diffusion-policy-on-push-t) |
+| Gripper pick-up (MuJoCo) | scripted chunk policy | 4,000 | [Scripted gripper](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md#scripted-gripper-in-mujoco) |
+
+The gripper benchmark reproduces on a laptop CPU, compared episode by episode against the committed
+results:
+
+```bash
+pip install -e ".[sim,plot]"
+python scripts/reproduce.py                # 4,000 episodes, ~10 min
+python scripts/reproduce.py --episodes 10  # quick check
+```
+
+The ALOHA and Push-T benchmarks run on GPU via Kaggle; see [kaggle/README.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/kaggle/README.md).
+Per-episode CSVs for every result are in [`benchmarks/results/`](https://github.com/ByteMeHarder-404/jetlag/tree/main/benchmarks/results/).
+
+## Scope
+
+jetlag is a measurement and tuning tool. Its executor simulates latency deterministically, so every
+comparison is exact and repeatable; to run the chosen strategy on hardware, use a runtime built for
+deployment, such as LeRobot's async inference. Details of the simulation model are in
+[docs/benchmarks.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md#simulation-model).
+
+## Roadmap
+
+- Asynchronous request handling: cancellation and multiple requests in flight.
+- Correlated and out-of-order latency models.
+- Reaction to mid-chunk world changes as a measured metric.
+- Joint tuning of the replan interval `k` and blend window for every strategy.
+- More tasks and policies (ALOHA insertion, VLA checkpoints).
+
+## Documentation
+
+| | |
+|---|---|
+| [docs/benchmarks.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md) | Full benchmark results, methodology, metrics and simulation model |
+| [kaggle/README.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/kaggle/README.md) | Running the GPU benchmarks on Kaggle |
+| [CHANGELOG.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md) | Release notes |
+
+## License
+
+[MIT](https://github.com/ByteMeHarder-404/jetlag/blob/main/LICENSE)

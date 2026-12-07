@@ -1,0 +1,38 @@
+# Secrets — the PokeBot key lives in ~/.pokebot/api_key and must never land here
+*.key
+api_key
+.env
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Outputs. Raw scratch output is ignored, but the published benchmark figures
+# and the data behind them are part of the repo: the README embeds the figure,
+# and a result nobody can check is not a result.
+outputs/
+*.mp4
+!benchmarks/figures/*.png
+!benchmarks/figures/*.mp4
+!benchmarks/results/*.csv
+# After the re-include above, or it would win: in .gitignore the last matching
+# rule decides, and scratch output must never pass for a committed result.
+benchmarks/results/scratch*
+
+# Recorded API responses are kept (they make the demo reproducible without the
+# API), but raw frame dumps are not.
+recordings/**/frames/
+*.zarr.zip
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,23 @@
+{
+  "backend": "gripper",
+  "policy": "lerobot/act_aloha_sim_transfer_cube_human",
+  "task": "gym_aloha/AlohaTransferCube-v0",
+  "device": null,
+  "latencies_ms": [
+    0.0,
+    100.0,
+    200.0,
+    300.0,
+    500.0
+  ],
+  "episodes": 200,
+  "seed0": 0,
+  "k": 15,
+  "window": 15,
+  "guard": null,
+  "horizon": 40,
+  "noise": 0.03,
+  "max_ticks": 200,
+  "strategies": null,
+  "out": "benchmarks/results/gripper_sweep_n200.csv"
+}

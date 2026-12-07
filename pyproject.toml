@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jetlag"
+version = "0.1.0"
+description = "Choose and tune how to run an action-chunking robot policy under inference latency"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["robotics", "robot-learning", "action-chunking", "inference-latency", "lerobot",
+            "imitation-learning", "benchmark"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["numpy>=1.24"]
+
+[project.urls]
+Homepage = "https://github.com/ByteMeHarder-404/jetlag"
+Documentation = "https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md"
+Changelog = "https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md"
+Issues = "https://github.com/ByteMeHarder-404/jetlag/issues"
+
+[project.optional-dependencies]
+# The core library and its tests need nothing but NumPy, on purpose: everything
+# that matters can be developed and verified with no network and no GPU.
+sim = ["mujoco>=3.1"]  # verified with 4.0.1 on Windows, CPU, with working offscreen render
+api = ["httpx>=0.27", "pillow>=10"]  # pillow encodes frames for the request body
+plot = ["matplotlib>=3.7"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+include = ["jetlag*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+# Notebooks are documents with long shell lines; linting them rewrote cell
+# source once, and their cells are fragile to that.
+extend-exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# B027: reset() and close() are optional hooks on the base classes. An empty
+# default is the point; making them abstract would force every subclass to
+# write a no-op.
+ignore = ["B027"]
+
+[tool.ruff.lint.flake8-bugbear]
+# slice(None) is immutable, so it is safe as a default argument.
+extend-immutable-calls = ["slice"]

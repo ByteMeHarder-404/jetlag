@@ -1,0 +1,36 @@
+{
+  "backend": "pusht",
+  "policy": null,
+  "task": null,
+  "device": null,
+  "latencies_ms": [
+    700.0
+  ],
+  "latency_cv": 0.0,
+  "episodes": 50,
+  "seed0": 200,
+  "k": 8,
+  "window": 8,
+  "guard": null,
+  "horizon": 100,
+  "noise": 0.15,
+  "max_ticks": null,
+  "strategies": [
+    "receding_horizon"
+  ],
+  "request_delay": null,
+  "blend_steps": 10,
+  "blend_weight": 0.5,
+  "batch": true,
+  "out": "/kaggle/working/results/pusht_receding_horizon_700ms.csv",
+  "machine": {
+    "python": "3.13.16",
+    "platform": "Linux-6.18.55+-x86_64-with-glibc2.39",
+    "cpu": "Intel(R) Xeon(R) CPU @ 2.00GHz",
+    "numpy": "2.1.3",
+    "torch": "2.11.0+cu130",
+    "mujoco": "3.8.1",
+    "lerobot": "0.7.0",
+    "gym_aloha": "?"
+  }
+}

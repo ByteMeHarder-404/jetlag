@@ -1,0 +1,25 @@
+{
+  "backend": "aloha",
+  "policy": "lerobot/act_aloha_sim_transfer_cube_human",
+  "task": "gym_aloha/AlohaTransferCube-v0",
+  "device": null,
+  "latencies_ms": [
+    700.0
+  ],
+  "latency_cv": 0.0,
+  "episodes": 50,
+  "seed0": 200,
+  "k": 10,
+  "window": 20,
+  "guard": null,
+  "horizon": 100,
+  "noise": 0.15,
+  "max_ticks": null,
+  "strategies": [
+    "receding_horizon"
+  ],
+  "request_delay": null,
+  "blend_steps": 10,
+  "blend_weight": 0.5,
+  "out": "/kaggle/working/results/rh_k10_rh_700ms.csv"
+}

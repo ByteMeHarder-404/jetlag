@@ -1,0 +1,4 @@
+# Normalise line endings in the repository; CI runs on Linux.
+* text=auto eol=lf
+*.png binary
+*.ipynb text eol=lf

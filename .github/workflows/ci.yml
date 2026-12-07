@@ -1,0 +1,63 @@
+# Offline tests, lint, and a pipeline smoke run on every push and pull request.
+#
+# Two installs, on purpose. "core" installs only what `pip install jetlag`
+# gives you, which is how a NumPy-only promise gets checked rather than assumed:
+# a missing extra once went unnoticed because the dev machine happened to have
+# Pillow. "full" adds every optional extra, so the MuJoCo and API tests run too.
+#
+# Nothing here touches the network after dependency install, and nothing needs
+# an API key: the PokeBot tests run against replayed recordings.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+        install: ["core", "full"]
+    name: py${{ matrix.python }} / ${{ matrix.install }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.install }}" = "core" ]; then
+            pip install -e ".[dev]"
+          else
+            pip install -e ".[dev,sim,api,plot]"
+          fi
+          pip list | grep -i -E "^(numpy|mujoco|httpx|pillow|matplotlib|pytest) "
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Tests
+        run: python -m pytest -rs
+
+      - name: Pipeline smoke run (mock backend)
+        run: python scripts/reproduce.py --quick
+
+      - name: Gripper benchmark reproduces the committed numbers
+        if: matrix.install == 'full'
+        # A slice of the 4000-episode sweep, compared episode by episode with
+        # the committed CSV. Allowed to fail without failing the build:
+        # MuJoCo on Linux may differ from the Windows build that produced the
+        # committed file in the last digits, and that is worth seeing, not
+        # worth blocking on.
+        continue-on-error: true
+        run: python scripts/reproduce.py --episodes 5
