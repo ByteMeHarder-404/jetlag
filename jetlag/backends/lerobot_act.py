@@ -125,10 +125,12 @@ class LeRobotACTBackend(Backend):
                 )
 
         cfg = getattr(self.policy, "config", None)
-        self.horizon = int(
-            horizon
+        self.horizon = (
+            int(horizon)
             if horizon is not None
-            else getattr(cfg, "chunk_size", None) or getattr(cfg, "n_action_steps", 100)
+            else int(
+                getattr(cfg, "chunk_size", None) or getattr(cfg, "n_action_steps", None) or 100
+            )
         )
         self.action_dim = int(self._infer_action_dim(cfg))
         self.n_calls = 0

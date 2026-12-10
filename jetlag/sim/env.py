@@ -211,7 +211,8 @@ class AlohaEnv(ChunkEnv):
 
     def _observation(self, raw: Any) -> Observation:
         """Pull state and image out of gym-aloha's nested observation dict."""
-        state, image = None, None
+        state: np.ndarray | None = None
+        image: Any = None  # an array, or a LazyFrame that renders on first use
         if isinstance(raw, dict):
             for key in ("agent_pos", "observation.state", "state", "qpos"):
                 if key in raw:

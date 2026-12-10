@@ -208,7 +208,7 @@ class GoalReachingBackend(Backend):
 
     def __init__(
         self,
-        goal: Sequence[float],
+        goal: Sequence[float] | np.ndarray,
         horizon: int = 100,
         approach_ticks: int | None = None,
         noise: float = 0.0,

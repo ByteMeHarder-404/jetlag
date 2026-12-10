@@ -38,57 +38,13 @@ from jetlag import (  # noqa: E402
     OpenLoop,
     RecedingHorizon,
     TemporalEnsemble,
+    __version__,  # noqa: E402
 )
 from jetlag.metrics import summarize  # noqa: E402
+from jetlag.results import EPISODE_FIELDS, machine  # noqa: E402
 from jetlag.sim import LognormalLatency, rollout_env, ticks_for_ms  # noqa: E402
 
-FIELDS = [
-    "backend",
-    "strategy",
-    "k",
-    "window",
-    "latency_ms",
-    "latency_ticks",
-    "latency_cv",
-    "realized_latency_ms",
-    "request_delay",
-    "blend_steps",
-    "blend_weight",
-    "seed",
-    "success",
-    "n_ticks",
-    "n_requests",
-    "n_switches",
-    "n_stalls",
-    "jerk",
-    "mean_boundary_jump",
-    "max_boundary_jump",
-    "wall_s",
-]
-
-
-def machine() -> dict:
-    """Where a result came from. Long contact-rich episodes amplify float
-    differences between CPU types, so a result that must be reproduced exactly
-    has to say what it ran on."""
-    import platform  # noqa: PLC0415
-
-    info = {"python": platform.python_version(), "platform": platform.platform()}
-    try:
-        with open("/proc/cpuinfo", encoding="utf-8") as fh:
-            info["cpu"] = next(
-                (line.split(":", 1)[1].strip() for line in fh if line.startswith("model name")),
-                None,
-            )
-    except OSError:
-        info["cpu"] = platform.processor() or platform.machine()
-    for package in ("numpy", "torch", "mujoco", "lerobot", "gym_aloha"):
-        try:
-            module = __import__(package)
-            info[package] = getattr(module, "__version__", "?")
-        except ImportError:
-            pass
-    return info
+FIELDS = EPISODE_FIELDS  # one definition of the CSV columns, in jetlag.results
 
 
 def parse_delay(text: str | None) -> int | tuple[int, int]:
@@ -319,7 +275,8 @@ def main() -> int:
                 )
 
     meta = out_path.with_suffix(".meta.json")
-    meta.write_text(json.dumps({**vars(args), "machine": machine()}, indent=2, default=str),
+    meta.write_text(json.dumps({"jetlag": __version__, **vars(args), "machine": machine()},
+                               indent=2, default=str),
                     encoding="utf-8")
     env.close()
     print(f"\nwrote {len(rows)} rows to {out_path}\nconfig in {meta}")

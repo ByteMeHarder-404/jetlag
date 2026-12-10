@@ -145,7 +145,7 @@ class TuneReport:
     rows: list[dict]
     strategies: list[str]
     latencies_ms: list[float]
-    target: object
+    target: Constant | Jitter | Trace | None
     tau: float
     tau_rel: float
     episodes: int
@@ -271,7 +271,7 @@ class TuneReport:
                  f"{self.episodes} episodes per cell, the same seeds in every cell. "
                  f"tau = {self.tau:.2f}; tau_rel = {self.tau_rel:.2f} x own 0 ms success.", ""]
         rec = self.recommend()
-        if rec:
+        if rec and self.target is not None:
             lines += ["## Recommendation", "",
                       f"At **{self.target.describe()}**: use **{rec['strategy']}**.", "",
                       rec["reason"], "",
@@ -451,6 +451,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     built = preset(args.preset)
     k = args.k or built.defaults.get("k", 20)
     window = args.window or built.defaults.get("window", 20)
+    target: Constant | Jitter | Trace | None
     if args.target is not None:
         target = Constant(args.target)
     elif args.target_jitter:

@@ -31,7 +31,6 @@ from __future__ import annotations
 import argparse
 import csv
 import glob
-import math
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -50,7 +49,8 @@ from jetlag.analysis import (  # noqa: E402, F401 - re-exported for tests and ca
     mcnemar_exact,
     wilson,
 )
-from jetlag.analysis import format_interval as interval  # noqa: E402
+from jetlag.analysis import format_interval as interval  # noqa: E402, F401
+from jetlag.analysis import tolerance as strategy_tolerance  # noqa: E402
 
 TAU = 0.80
 TAU_REL = 0.90
@@ -94,33 +94,9 @@ def fmt(v) -> str:
 
 
 def tolerance(curve: dict, rng: np.random.Generator) -> list[dict]:
-    results = []
-    for strategy in [s for s in LABELS if s in curve] + sorted(set(curve) - set(LABELS)):
-        by_lat = curve[strategy]
-        lats = np.asarray(sorted(by_lat))
-        n = np.asarray([len(by_lat[lat]) for lat in lats])
-        k = np.asarray([sum(by_lat[lat].values()) for lat in lats])
-        p = k / n
-        fit = isotonic_decreasing(p, n)
-        tau_rel = TAU_REL * p[0] if lats[0] == 0 else math.nan
-
-        boot_abs, boot_rel = [], []
-        for _ in range(BOOTSTRAP):
-            kb = rng.binomial(n, p)
-            pb = kb / n
-            fb = isotonic_decreasing(pb, n)
-            boot_abs.append(l_max(lats, fb, TAU))
-            boot_rel.append(l_max(lats, fb, TAU_REL * pb[0]))
-
-        results.append({
-            "strategy": strategy, "lats": lats, "n": n, "k": k, "p": p, "fit": fit,
-            "tau_rel": tau_rel,
-            "abs": l_max(lats, fit, TAU), "abs_ci": interval(boot_abs),
-            "abs_cons": conservative_l_max(lats, k, n, TAU),
-            "rel": l_max(lats, fit, tau_rel), "rel_ci": interval(boot_rel),
-            "rel_cons": conservative_l_max(lats, k, n, tau_rel),
-        })
-    return results
+    order = [s for s in LABELS if s in curve] + sorted(set(curve) - set(LABELS))
+    return [{"strategy": s, **strategy_tolerance(curve[s], TAU, TAU_REL, BOOTSTRAP, rng)}
+            for s in order]
 
 
 def jitter_tests(curve: dict, jitter_rows: list[dict]) -> list[dict]:

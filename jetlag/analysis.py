@@ -9,6 +9,8 @@ there is one implementation of each number the project reports.
 * :func:`l_max` / :func:`conservative_l_max` - how much latency a strategy
   tolerates at a success threshold.
 * :func:`bootstrap_l_max` - an interval for that, by resampling episodes.
+* :func:`tolerance` - all of the above for one strategy's success-by-latency
+  cells, with a joint bootstrap for the absolute and relative thresholds.
 * :func:`mcnemar_exact` / :func:`holm` - paired comparisons and multiple-testing
   correction.
 """
@@ -29,10 +31,12 @@ __all__ = [
     "mcnemar_exact",
     "holm",
     "format_interval",
+    "tolerance",
 ]
 
 BELOW = "below tau at 0 ms"
 """L_max when the strategy misses the threshold even with no latency."""
+
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     if n == 0:
@@ -56,7 +60,7 @@ def isotonic_decreasing(y: np.ndarray, w: np.ndarray) -> np.ndarray:
             blocks.append([(m1 * w1 + m2 * w2) / wt if wt else 0.0, wt, c1 + c2])
     out: list[float] = []
     for mean, _, count in blocks:
-        out += [mean] * count
+        out += [mean] * int(count)
     return np.asarray(out)
 
 
@@ -132,3 +136,44 @@ def format_interval(samples: list) -> str:
     hi = numeric[int(math.ceil(0.975 * (len(numeric) - 1)))]
     show = lambda v: "below" if v < 0 else f"{v:g}"  # noqa: E731
     return f"[{show(lo)}, {show(hi)}]"
+
+
+def tolerance(
+    cells: dict,
+    tau: float = 0.80,
+    tau_rel: float = 0.90,
+    reps: int = 2000,
+    rng: np.random.Generator | None = None,
+) -> dict:
+    """Latency tolerance of one strategy from ``{latency_ms: {seed: success}}``.
+
+    Returns observed success per latency (``lats``, ``k``, ``n``, ``p``), the
+    isotonic ``fit``, and L_max at the absolute threshold (``abs``) and at
+    ``tau_rel`` x the strategy's own 0 ms success (``rel``), each with a 95%
+    bootstrap interval (``abs_ci``, ``rel_ci``) and the conservative Wilson
+    version (``abs_cons``, ``rel_cons``). The bootstrap resamples every cell's
+    episodes once per replicate and evaluates both thresholds on that draw.
+    ``rel`` is NaN-thresholded (always BELOW) if the grid does not start at 0 ms.
+    """
+    rng = rng or np.random.default_rng(0)
+    lats = np.asarray(sorted(cells), dtype=float)
+    n = np.asarray([len(cells[lat]) for lat in lats], dtype=int)
+    k = np.asarray([sum(cells[lat].values()) for lat in lats], dtype=int)
+    p = k / n
+    fit = isotonic_decreasing(p, n)
+    rel_tau = tau_rel * p[0] if len(lats) and lats[0] == 0 else math.nan
+
+    boot_abs, boot_rel = [], []
+    for _ in range(reps):
+        pb = rng.binomial(n, p) / n
+        fb = isotonic_decreasing(pb, n)
+        boot_abs.append(l_max(lats, fb, tau))
+        boot_rel.append(l_max(lats, fb, tau_rel * pb[0]))
+
+    return {
+        "lats": lats, "n": n, "k": k, "p": p, "fit": fit, "tau": tau, "tau_rel": rel_tau,
+        "abs": l_max(lats, fit, tau), "abs_ci": format_interval(boot_abs),
+        "abs_cons": conservative_l_max(lats, k, n, tau),
+        "rel": l_max(lats, fit, rel_tau), "rel_ci": format_interval(boot_rel),
+        "rel_cons": conservative_l_max(lats, k, n, rel_tau),
+    }

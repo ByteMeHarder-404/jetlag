@@ -192,6 +192,7 @@ class Executor:
 
         # 4. Pick the action.
         stalled = False
+        source: int | None
         if ctx.chunks:
             action, source = self.strategy.select(ctx)
             action = np.asarray(action, dtype=float)

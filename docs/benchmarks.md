@@ -87,7 +87,9 @@ benchmark CSV at render time (`scripts/make_video.py`).
 
 ![Success against latency from 0 to 1000 ms, with isotonic fits](../benchmarks/figures/aloha_latency_tolerance.png)
 
-Every strategy from 0 to 1000 ms in 100 ms steps, 50 seeds per point (2,200 episodes).
+Every strategy from 0 to 1000 ms in 100 ms steps, 50 seeds per point (2,200 episodes). This curve,
+with the validation cell, is the `aloha-transfer-cube/v1` protocol ([docs/bench.md](bench.md)); the
+pairwise results above come from the larger pooled sweep.
 
 | strategy | L_max, τ = 0.80 | L_max, τ_rel |
 |---|---|---|
@@ -156,7 +158,9 @@ it from 0.14 to 0.82 at 400 ms.
 
 `lerobot/diffusion_pusht` (pinned revision) on `gym_pusht/PushT-v0`: a diffusion sampler, a 2-D
 action, 10 Hz (one tick = 100 ms), 15-action chunks, `k = 8` (LeRobot's own replan interval).
-Five strategies × 8 latencies × 50 paired seeds.
+Five strategies × 8 latencies × 50 paired seeds; LeRobot's merge uses `blend_steps = 8`,
+`blend_weight = 0.5`. This is the `pusht/v1` protocol: `jetlag report benchmarks/results/pusht
+--protocol pusht/v1` regenerates the analysis ([docs/bench.md](bench.md)).
 
 **Validation.** Receding horizon `k = 8` at 0 ms, LeRobot's protocol: **60/100 [0.50, 0.69]**
 against the published 0.654 (LeRobot's own `lerobot-eval` gives 61/100 on the same setup).

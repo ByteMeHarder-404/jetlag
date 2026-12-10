@@ -331,6 +331,7 @@ class RecordedBackend(Backend):
         if self.budget is not None:
             self.budget.check()
 
+        assert self.inner is not None, "recording needs a backend to record from"
         started = time.perf_counter()
         status = "error"
         try:

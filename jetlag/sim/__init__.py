@@ -4,8 +4,8 @@ Three environments, for three different jobs:
 
 * :class:`MockAlohaEnv` — ALOHA's shapes, no MuJoCo, no GPU. Carries the test
   suite so the harness is verifiable anywhere.
-* :class:`AlohaEnv` — the real benchmark, where ACT is competent and task
-  success means something. **Not yet run.**
+* :class:`AlohaEnv` — gym-aloha, where ACT is competent and task success
+  means something. :class:`PushTEnv` — gym-pusht, for Diffusion Policy.
 * :class:`FloatingGripperEnv` — a pose-driven gripper for PokeBot's 8-D output,
   needing no arm and no inverse kinematics.
 

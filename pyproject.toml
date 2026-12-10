@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jetlag"
-version = "0.1.1"
+version = "0.2.0"
 description = "Choose and tune how to run an action-chunking robot policy under inference latency"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,12 +24,16 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
 ]
 dependencies = ["numpy>=1.24"]
 
+[project.scripts]
+jetlag = "jetlag.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/ByteMeHarder-404/jetlag"
-Documentation = "https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md"
+Documentation = "https://github.com/ByteMeHarder-404/jetlag/tree/main/docs"
 Changelog = "https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md"
 Issues = "https://github.com/ByteMeHarder-404/jetlag/issues"
 
@@ -39,14 +43,23 @@ Issues = "https://github.com/ByteMeHarder-404/jetlag/issues"
 sim = ["mujoco>=3.1"]  # verified with 4.0.1 on Windows, CPU, with working offscreen render
 api = ["httpx>=0.27", "pillow>=10"]  # pillow encodes frames for the request body
 plot = ["matplotlib>=3.7"]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
 
 [tool.setuptools.packages.find]
 include = ["jetlag*"]
 
+[tool.setuptools.package-data]
+jetlag = ["py.typed"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.mypy]
+# The optional dependencies (torch, lerobot, gymnasium, mujoco) are untyped or
+# absent in the core install; the public API is checked, they are not.
+ignore_missing_imports = true
+files = ["jetlag"]
 
 [tool.ruff]
 line-length = 100

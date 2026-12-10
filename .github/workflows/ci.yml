@@ -27,8 +27,8 @@ jobs:
         install: ["core", "full"]
     name: py${{ matrix.python }} / ${{ matrix.install }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -46,11 +46,20 @@ jobs:
       - name: Lint
         run: ruff check .
 
+      - name: Type check
+        run: mypy
+
       - name: Tests
         run: python -m pytest -rs
 
       - name: Pipeline smoke run (mock backend)
         run: python scripts/reproduce.py --quick
+
+      - name: Benchmark protocol smoke run (mock)
+        run: |
+          jetlag bench run mock/v1 --out "$RUNNER_TEMP/bench" --latencies-ms 0 500 --seeds 0-2
+          jetlag report "$RUNNER_TEMP/bench" --protocol mock/v1 --out "$RUNNER_TEMP/report"
+          jetlag report benchmarks/results/pusht --protocol pusht/v1 > /dev/null
 
       - name: Gripper benchmark reproduces the committed numbers
         if: matrix.install == 'full'

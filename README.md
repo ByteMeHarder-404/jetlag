@@ -26,6 +26,10 @@ strategy holds up, how much latency each one tolerates, and how confident that a
 - **Tuner.** `jetlag.tune` sweeps latency for every strategy, estimates L_max (the latency each
   tolerates) with bootstrap intervals, and recommends a strategy for your target latency from paired
   seeds, stating when the data cannot separate the candidates.
+- **Benchmark protocols.** `jetlag bench` runs your execution method under a frozen, versioned
+  protocol (ACT on ALOHA, Diffusion Policy on Push-T) on the same seeds as the published baselines,
+  after checking the policy reproduces its published success; `jetlag report` gives the
+  pre-specified paired analysis.
 - **Five strategies, one interface.** Open loop, receding horizon, temporal ensembling, latency-aware
   blending, and a port of LeRobot 0.7's aligned merge, all swappable behind one `Executor`.
 - **Realistic latency.** Constant, lognormal jitter, or replay of measured traces.
@@ -72,7 +76,7 @@ git clone https://github.com/ByteMeHarder-404/jetlag && cd jetlag
 pip install -e .                  # core: NumPy only
 pip install -e ".[sim,plot]"      # MuJoCo gripper benchmark, figures
 pip install -e ".[api]"           # remote-API backend
-pip install -e ".[dev]"           # pytest, ruff
+pip install -e ".[dev]"           # pytest, ruff, mypy
 ```
 
 The ALOHA and Push-T presets use LeRobot 0.7: `pip install "lerobot[dataset]" gym-aloha` or
@@ -83,9 +87,9 @@ The ALOHA and Push-T presets use LeRobot 0.7: `pip install "lerobot[dataset]" gy
 Tune on a built-in preset:
 
 ```bash
-python -m jetlag.tune --preset gripper --target 300                 # constant 300 ms
-python -m jetlag.tune --preset gripper --target-jitter 300 0.5      # lognormal, mean 300 ms
-python -m jetlag.tune --preset aloha --target-trace latencies.csv   # measured, one ms per line
+jetlag tune --preset gripper --target 300                 # constant 300 ms
+jetlag tune --preset gripper --target-jitter 300 0.5      # lognormal, mean 300 ms
+jetlag tune --preset aloha --target-trace latencies.csv   # measured, one ms per line
 ```
 
 Tune on your own policy and simulator:
@@ -168,6 +172,22 @@ python scripts/reproduce.py --episodes 10  # quick check
 ```
 
 The ALOHA and Push-T benchmarks run on GPU via Kaggle; see [kaggle/README.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/kaggle/README.md).
+
+### Benchmark your own method
+
+Each learned-policy benchmark is a versioned protocol (`aloha-transfer-cube/v1`, `pusht/v1`) that
+fixes the checkpoint, latency grid, seeds, validation check and statistical tests. Write your
+method as a [`Strategy`](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/api.md#writing-a-strategy)
+and run it against the published baseline episodes:
+
+```bash
+jetlag bench show pusht/v1
+jetlag bench run pusht/v1 --out results/mine --baselines --strategy mine=my_method:factory
+jetlag report results/mine benchmarks/results/pusht --protocol pusht/v1 --out reports/
+```
+
+The report pairs your method with every baseline seed by seed, corrects for multiple comparisons,
+and estimates its latency tolerance. Details: [docs/bench.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/bench.md).
 Per-episode CSVs for every result are in [`benchmarks/results/`](https://github.com/ByteMeHarder-404/jetlag/tree/main/benchmarks/results/).
 
 ## Scope
@@ -190,6 +210,8 @@ deployment, such as LeRobot's async inference. Details of the simulation model a
 | | |
 |---|---|
 | [docs/benchmarks.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md) | Full benchmark results, methodology, metrics and simulation model |
+| [docs/bench.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/bench.md) | Benchmark protocols: running them, adding your method, results format, versioning |
+| [docs/api.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/api.md) | Public API, writing a strategy, and the stability policy |
 | [kaggle/README.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/kaggle/README.md) | Running the GPU benchmarks on Kaggle |
 | [CHANGELOG.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md) | Release notes |
 

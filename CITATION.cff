@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use jetlag in your research, please cite it as below."
+title: "jetlag: choosing and tuning how to run action-chunking robot policies under inference latency"
+type: software
+authors:
+  - given-names: "Akshat"
+    family-names: "Bhalani"
+    alias: "ByteMeHarder-404"
+version: 0.2.0
+date-released: 2026-12-10
+license: MIT
+repository-code: "https://github.com/ByteMeHarder-404/jetlag"
+url: "https://github.com/ByteMeHarder-404/jetlag"
+keywords:
+  - robotics
+  - robot learning
+  - action chunking
+  - inference latency
+  - benchmark

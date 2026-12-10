@@ -4,6 +4,53 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] — 2026-12-10
+
+Benchmarks become reusable: any execution method can now be run under the published protocols and
+analysed the same way as the baselines.
+
+### Added
+
+- `jetlag.bench`: benchmark protocols as fixed, versioned objects. **jetlag-bench v1** holds
+  `aloha-transfer-cube/v1` and `pusht/v1`, each fixing checkpoint revision, latency grid, seeds,
+  validation check and statistical tests, plus `mock/v1` for trying the workflow without a
+  simulator. `bench.run` runs a protocol with your own strategies ("challengers") alongside or
+  instead of the baselines; it validates the policy first, resumes interrupted runs, and can split
+  a run across machines by latency or seed range.
+- `jetlag.report`: the protocol's pre-specified analysis for any results: validation, success and
+  smoothness tables, paired exact McNemar families with Holm correction (including each
+  challenger against every baseline), and L_max with bootstrap intervals. Output as Markdown, JSON
+  and a figure. On the committed results it reproduces the published Push-T and ALOHA analyses
+  exactly.
+- `jetlag.results`: the results format. `Episode` records, `load_episodes` for files, directories
+  and globs (reading every layout written since 0.1.0, and refusing to merge conflicting copies of
+  an episode), `EpisodeWriter`, and a per-run `Manifest` recording protocol, checkpoint, strategy
+  settings, seeds, jetlag version and machine.
+- `jetlag` command: `jetlag bench list | show | run`, `jetlag report`, `jetlag tune`, and
+  `python -m jetlag`.
+- `jetlag.analysis.tolerance`: L_max at both thresholds with a joint bootstrap, shared by the
+  report and the benchmark scripts.
+- Documentation: [docs/bench.md](docs/bench.md) (protocols, adding a method, results format,
+  versioning) and [docs/api.md](docs/api.md) (public API, writing a strategy, stability policy).
+- Type information: the package ships a `py.typed` marker and passes `mypy`, which CI now runs.
+- `CITATION.cff`, for GitHub's "Cite this repository".
+
+### Fixed
+
+- Type annotations that did not match behaviour in `Observation` construction, the executor's
+  stall path and the tuner's report.
+
+### Changed
+
+- `benchmarks/pusht_analysis.py` is now a thin wrapper over `jetlag report`; its numbers are
+  unchanged and its table layout follows the report.
+- `benchmarks/run.py` records the jetlag version in each run's metadata and takes its column
+  definitions from `jetlag.results`.
+- The public API is now defined in [docs/api.md](docs/api.md). From this release, removing or
+  renaming a public name is preceded by a deprecation warning for at least one minor version.
+- CI and release workflows use current GitHub Actions versions, and CI runs a benchmark protocol
+  end to end.
+
 ## [0.1.1] — 2026-12-08
 
 ### Changed

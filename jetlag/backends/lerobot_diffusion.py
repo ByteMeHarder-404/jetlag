@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import threading
 from collections import deque
+from typing import Any
 
 import numpy as np
 
@@ -195,7 +196,7 @@ class LeRobotDiffusionBackend(Backend):
             actions = self.post(sample[:, start : start + self.horizon])
         return [self._check(a) for a in actions.float().cpu().numpy()]
 
-    def _sample(self, cond, generators) -> object:
+    def _sample(self, cond, generators) -> Any:
         """LeRobot's ``conditional_sample``, with one generator per sample.
 
         Batched, a single generator would hand each episode noise that depends on

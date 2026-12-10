@@ -93,7 +93,7 @@ def rollout_env(
     """
     executor.reset()
     obs = env.reset(seed=seed)
-    limit = int(max_ticks or getattr(env, "max_steps", 300))
+    limit = int(max_ticks) if max_ticks else int(getattr(env, "max_steps", 300))
     frames: list[np.ndarray] = []
     info: dict = {}
     ticks = 0
