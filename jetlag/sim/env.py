@@ -379,7 +379,7 @@ class MockAlohaEnv(ChunkEnv):
         self.hold_ticks = int(hold_ticks)
         self.seed = int(seed)
         self.target = self.target_for(seed, self.action_dim)
-        self.state = np.zeros(self.action_dim)
+        self.state: np.ndarray = np.zeros(self.action_dim)
         self._tick = 0
         self._held = 0
         self._success = False
