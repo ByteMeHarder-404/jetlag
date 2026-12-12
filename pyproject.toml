@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jetlag"
-version = "0.2.0"
+version = "0.3.0"
 description = "Choose and tune how to run an action-chunking robot policy under inference latency"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -54,6 +54,9 @@ jetlag = ["py.typed"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+# Older tests drive the executor in ticks on purpose: the deprecated path must
+# keep working until it is removed. test_inflight.py checks that it warns.
+filterwarnings = ["ignore:Executor\\(latency=<ticks>\\) is deprecated:DeprecationWarning"]
 
 [tool.mypy]
 # The optional dependencies (torch, lerobot, gymnasium, mujoco) are untyped or

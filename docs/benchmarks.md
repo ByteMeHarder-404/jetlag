@@ -136,6 +136,53 @@ recovers most of the loss at 400-600 ms, though not up to blending (0.74-0.78). 
 matters even without latency: at 0 ms, receding horizon gets 0.08 at `k = 10`, 0.66 at `k = 20`
 and 0.86 at `k = 30`.
 
+### Request scheduling: wait, supersede, cancel
+
+Can a strategy send a new request while one is still in flight? `inflight="wait"` (the default,
+and every result above) holds the next request until the current one lands; `"supersede"` sends
+it on schedule and keeps up to two in flight; `"cancel"` sends it on schedule and drops the
+pending one. Same 50 paired seeds, `k = 20` unless stated, exact McNemar with Holm correction
+within each group; the analysis was fixed before the runs
+([`scripts/analyze_inflight.py`](../scripts/analyze_inflight.py), data in
+[`benchmarks/results/aloha_inflight/`](../benchmarks/results/aloha_inflight/)).
+
+| constant latency | wait | supersede |
+|---|---|---|
+| receding horizon, 500 ms | 0.10 | 0.10 |
+| receding horizon, 800 ms | 0.18 | 0.08 |
+| temporal ensemble, 500 ms | 0.72 | 0.70 |
+| temporal ensemble, 800 ms | 0.44 | **0.68** |
+| latency-aware blend, 500 ms | 0.78 | 0.88 |
+| latency-aware blend, 800 ms | 0.62 | 0.68 |
+
+Bold: significant after correction (+0.24, 95% interval [+0.12, +0.36], corrected p = 0.003;
+12 seeds improved, none got worse). At 800 ms a request takes 40 ticks, so waiting halves how
+often temporal ensembling gets a new chunk to average in; overlapping restores the 20-tick
+schedule. **Overlapping does not fix receding horizon's cliff** (0.10 → 0.10 at 500 ms): the cliff
+is about when chunks switch, not how often they arrive, consistent with the `request_delay` result
+above.
+
+| lognormal, 500 ms mean, spread 0.5 | wait | supersede | cancel |
+|---|---|---|---|
+| receding horizon | 0.50 | 0.60 | 0.64 |
+| temporal ensemble | 0.64 | 0.78 | 0.72 |
+| latency-aware blend | 0.70 | 0.86 | 0.68 |
+
+No difference here survives correction. Supersede was never worse and removed all stalls (3.3 →
+0 stall ticks per episode) for about 1.5 wasted requests per episode. Cancel looks fast (effective
+latency about 325 ms) only because slow requests are discarded; it brings about 20 stall ticks and
+8.6 wasted requests per episode and no success gain.
+
+Replanning faster than the latency (`k = 10`, 500 ms, up to three in flight) did not help either:
+receding horizon 0.28 → 0.12, temporal ensemble 0.72 → 0.70, latency-aware blend 0.74 → 0.78,
+none significant, although supersede made actions about 130 ms fresher and seams smaller.
+Correlated latency (AR(1), correlation 0.8) instead of independent draws at the same mean and
+spread changed no strategy's success detectably.
+
+With 50 seeds per cell, differences below about 0.2 cannot be ruled out. **In practice:** under
+jitter, or when latency is well above the replan interval, `inflight="supersede"` costs little
+and is the better default for ensembling and blending; `cancel` is rarely worth it.
+
 ### LeRobot's merge
 
 LeRobot 0.7's `aligned` merge, ported as `LeRobotAlignedMerge`, under the same harness and seeds.

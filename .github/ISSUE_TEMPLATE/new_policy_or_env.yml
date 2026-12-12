@@ -1,0 +1,27 @@
+name: New policy or simulator
+description: Request or contribute support for a policy checkpoint or a simulation environment.
+labels: [integration]
+body:
+  - type: input
+    id: what
+    attributes:
+      label: Policy or simulator
+      description: Name and link (checkpoint on the Hub, repository, paper).
+    validations:
+      required: true
+  - type: textarea
+    id: published
+    attributes:
+      label: Published success rate to validate against
+      description: The number, its source, and the evaluation protocol (episodes, seeds, episode length).
+  - type: textarea
+    id: install
+    attributes:
+      label: Install and hardware
+      description: Packages it needs, operating systems it runs on, GPU memory.
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to implement it myself.

@@ -150,7 +150,7 @@ def test_admission_pass_then_report(tmp_path):
 # --------------------------------------------------------------------------- report
 
 
-def grid(protocol, strategies, success, seeds=range(0, 10)):
+def grid(protocol, strategies, success, seeds=tuple(range(10))):  # noqa: B008
     """success(strategy, latency, seed) -> bool, for every cell of the protocol."""
     return [ep(s, lat, seed, success(s, lat, seed), backend=protocol.preset, k=protocol.k,
                window=protocol.window)
@@ -230,3 +230,29 @@ def test_aloha_v1_reproduces_the_published_tolerance():
 
 def test_receding_horizon_in_reports_is_the_strategy_class():
     assert isinstance(PROTOCOLS["pusht/v1"].baseline("receding_horizon", 0), RecedingHorizon)
+
+
+class Costly(LatencyAwareBlend):
+    overhead_ms = 100.0
+
+
+def test_a_challengers_declared_compute_is_charged_and_reported(tmp_path):
+    out = tmp_path / "run"
+    small_run(out, strategies={"costly": lambda seed: Costly(k=20, window=10)})
+    eps = [e for e in load_episodes(out) if e.strategy == "costly"]
+    assert {e.overhead_ms for e in eps} == {100.0}
+    at_500 = [e for e in eps if e.latency_ms == 500]
+    assert all(e.effective_latency_ms == pytest.approx(600.0) for e in at_500)
+    assert {e.overhead_ms for e in load_episodes(out) if e.strategy == "open_loop"} == {0.0}
+    report = analyze("mock/v1", load_episodes(out))
+    assert "costly 100 ms" in report.to_markdown()
+    assert report.to_dict()["overhead_ms"]["costly"] == 100.0
+
+
+def test_report_warns_when_a_strategys_compute_charge_varies():
+    p = PROTOCOLS["mock/v1"]
+    eps = grid(p, ["open_loop", "mine"], lambda s, lat, seed: True)
+    eps = [dataclasses.replace(e, overhead_ms=50.0) if e.strategy == "mine" and e.seed < 5
+           else e for e in eps]
+    report = analyze(p, eps)
+    assert any("different compute charges" in w for w in report.warnings)

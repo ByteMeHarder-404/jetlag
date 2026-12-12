@@ -126,6 +126,8 @@ class Protocol:
     blend_steps: int = 10
     blend_weight: float = 0.5
     bootstrap: int = 2000
+    inflight: str = "wait"
+    """How requests in flight are handled; see :class:`~jetlag.Executor`."""
     extra: dict = field(default_factory=dict, compare=False, hash=False)
 
     def baseline(self, name: str, seed: int) -> Strategy:
@@ -142,6 +144,8 @@ class Protocol:
         theirs to choose.
         """
         if ep.backend != self.preset or ep.latency_cv != 0.0 or ep.request_delay != "0":
+            return False
+        if ep.inflight != self.inflight or ep.latency_model or ep.servers is not None:
             return False
         if ep.strategy not in BASELINES:
             return True
@@ -321,7 +325,8 @@ def _cell_name(strategy: str, latency_ms: float, seeds: Sequence[int] | None = N
     return f"{strategy}_{latency_ms:g}ms{part}.csv"
 
 
-def _episode(built, strategy_name, latency_ms, ticks, seed, result, wall, protocol, space):
+def _episode(built, strategy_name, latency_ms, ticks, seed, outcome, protocol, space):
+    result, wall, overhead_ms = outcome
     m = summarize(result.log, space, dims=built.metric_dims)
     is_aligned = strategy_name == "lerobot_aligned"
     return Episode(
@@ -334,21 +339,30 @@ def _episode(built, strategy_name, latency_ms, ticks, seed, result, wall, protoc
         n_ticks=m.n_ticks, n_requests=m.n_requests, n_switches=m.n_switches,
         n_stalls=m.n_stalls, jerk=m.jerk, mean_boundary_jump=m.mean_boundary_jump,
         max_boundary_jump=m.max_boundary_jump, wall_s=round(wall, 3),
+        inflight=protocol.inflight, overhead_ms=overhead_ms,
+        effective_latency_ms=m.effective_latency_ms, mean_action_age_ms=m.mean_action_age_ms,
+        n_wasted=m.n_wasted,
     )
 
 
-def _run_seeds(built, make_strategy, seeds, ticks, batch):
-    """(result, wall seconds) per seed, in order."""
+def _run_seeds(built, make_strategy, seeds, latency_ms, rate, inflight, batch):
+    """(result, wall seconds, charged overhead ms) per seed, in order."""
     from .sim.rollout import rollout_env  # noqa: PLC0415
 
     space = EuclideanSpace()
+
+    def executor_for(backend, strategy):
+        return Executor(backend, strategy, latency_ms=latency_ms, rate_hz=rate, space=space,
+                        inflight=inflight)
+
     if not batch:
         out = []
         for seed in seeds:
             t0 = time.perf_counter()
-            executor = Executor(built.backend_for(seed), make_strategy(seed), latency=ticks,
-                                space=space)
-            out.append((rollout_env(executor, built.env, seed=seed), time.perf_counter() - t0))
+            strategy = make_strategy(seed)
+            executor = executor_for(built.backend_for(seed), strategy)
+            result = rollout_env(executor, built.env, seed=seed)
+            out.append((result, time.perf_counter() - t0, float(strategy.overhead_ms)))
         return out
 
     from .sim.batch import BatchCoordinator  # noqa: PLC0415
@@ -357,12 +371,12 @@ def _run_seeds(built, make_strategy, seeds, ticks, batch):
 
     def job(seed):
         env = built.make_env()
-        executor = Executor(coordinator.wrap(built.shared.episode(seed)), make_strategy(seed),
-                            latency=ticks, space=space)
+        strategy = make_strategy(seed)
+        executor = executor_for(coordinator.wrap(built.shared.episode(seed)), strategy)
         t0 = time.perf_counter()
         result = rollout_env(executor, env, seed=seed)
         env.close()
-        return result, time.perf_counter() - t0
+        return result, time.perf_counter() - t0, float(strategy.overhead_ms)
 
     return coordinator.run([lambda s=s: job(s) for s in seeds])
 
@@ -489,11 +503,12 @@ def run(
     def run_cell(name, factory, latency_ms, cell_seeds, path):
         ticks = ticks_for_ms(latency_ms, rate)
         t0 = time.perf_counter()
-        outcomes = _run_seeds(built, factory, cell_seeds, ticks, use_batch)
+        outcomes = _run_seeds(built, factory, cell_seeds, latency_ms, rate, protocol.inflight,
+                              use_batch)
         episodes = []
         with EpisodeWriter(path) as writer:
-            for seed, (result, wall) in zip(cell_seeds, outcomes, strict=True):
-                ep = _episode(built, name, latency_ms, ticks, seed, result, wall, protocol,
+            for seed, outcome in zip(cell_seeds, outcomes, strict=True):
+                ep = _episode(built, name, latency_ms, ticks, seed, outcome, protocol,
                               EuclideanSpace())
                 writer.write(ep)
                 episodes.append(ep)

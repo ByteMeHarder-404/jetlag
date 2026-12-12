@@ -40,9 +40,10 @@ from jetlag import (  # noqa: E402
     TemporalEnsemble,
     __version__,  # noqa: E402
 )
+from jetlag.latency import LognormalLatency, parse_model  # noqa: E402
 from jetlag.metrics import summarize  # noqa: E402
 from jetlag.results import EPISODE_FIELDS, machine  # noqa: E402
-from jetlag.sim import LognormalLatency, rollout_env, ticks_for_ms  # noqa: E402
+from jetlag.sim import rollout_env, ticks_for_ms  # noqa: E402
 
 FIELDS = EPISODE_FIELDS  # one definition of the CSV columns, in jetlag.results
 
@@ -112,7 +113,7 @@ def make_env_and_backend(args):
     return built.env, built.backend_for, built.name, built.metric_dims, built
 
 
-def run_cell_batched(built, make_strategy, seeds, latency_for, space):
+def run_cell_batched(built, make_strategy, seeds, latency_for, space, executor_options):
     """All seeds of one cell at once, policy calls batched (``--batch``).
 
     Each episode gets its own environment, executor and episode backend; only
@@ -125,7 +126,7 @@ def run_cell_batched(built, make_strategy, seeds, latency_for, space):
     def job(seed):
         env = built.make_env()
         executor = Executor(coordinator.wrap(built.shared.episode(seed)), make_strategy(seed),
-                            latency=latency_for(seed), space=space)
+                            latency_ms=latency_for(seed), space=space, **executor_options)
         t0 = time.perf_counter()
         result = rollout_env(executor, env, seed=seed)
         env.close()
@@ -174,8 +175,20 @@ def main() -> int:
     p.add_argument("--batch", action="store_true",
                    help="run a cell's episodes side by side and batch the policy calls "
                         "(presets that support it: pusht)")
+    p.add_argument("--latency-model", default=None, metavar="SPEC",
+                   help='correlated or measured latency, e.g. "ar1:cv=0.5,rho=0.8", '
+                        '"two_state:slow_x=4", "trace:path=t.csv,mode=block"; its mean is '
+                        "each --latencies-ms value (see jetlag.latency.parse_model)")
+    p.add_argument("--inflight", choices=["wait", "supersede", "cancel"], default="wait",
+                   help="what happens to a request due while another is pending")
+    p.add_argument("--max-inflight", type=int, default=None,
+                   help="most pending requests under supersede (default 2)")
+    p.add_argument("--servers", type=int, default=None,
+                   help="requests that compute at once (default: all; 1 = one GPU, queue)")
     p.add_argument("--out", default="benchmarks/results/sweep.csv")
     args = p.parse_args()
+    if args.latency_model and args.latency_cv > 0:
+        p.error("give --latency-cv or --latency-model, not both")
 
     env, make_backend, label, metric_dims, built = make_env_and_backend(args)
     if args.batch and built.shared is None:
@@ -196,6 +209,8 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     space = EuclideanSpace()
     rows = []
+    executor_options = {"rate_hz": env.rate_hz, "inflight": args.inflight,
+                        "max_inflight": args.max_inflight, "servers": args.servers}
 
     n_cells = len(args.latencies_ms) * len(strategies) * args.episodes
     print(
@@ -213,25 +228,30 @@ def main() -> int:
             for name, make_strategy in strategies.items():
                 models = {}
 
-                def latency_for(seed, latency_ms=latency_ms, ticks=ticks, models=models):
-                    # Constant latency stays a plain tick count, exactly as every
-                    # committed result was produced. Jitter is drawn per request,
-                    # seeded by the episode, so strategies on one seed share delays.
+                def latency_for(seed, latency_ms=latency_ms, models=models):
+                    # Variable latency is drawn per request, seeded by the episode,
+                    # so strategies on one seed face the same delays.
+                    if args.latency_model:
+                        models[seed] = parse_model(args.latency_model, latency_ms, seed,
+                                                   env.rate_hz)
+                        return models[seed]
                     if args.latency_cv > 0:
                         models[seed] = LognormalLatency(
                             latency_ms, args.latency_cv, env.rate_hz, seed)
                         return models[seed]
-                    return ticks
+                    return latency_ms
 
                 seeds = [args.seed0 + i for i in range(args.episodes)]
                 if args.batch:
-                    outcomes = run_cell_batched(built, make_strategy, seeds, latency_for, space)
+                    outcomes = run_cell_batched(built, make_strategy, seeds, latency_for, space,
+                                                executor_options)
                 else:
                     outcomes = []
                     for seed in seeds:
                         t0 = time.perf_counter()
                         executor = Executor(make_backend(seed), make_strategy(seed),
-                                            latency=latency_for(seed), space=space)
+                                            latency_ms=latency_for(seed), space=space,
+                                            **executor_options)
                         outcomes.append((rollout_env(executor, env, seed=seed),
                                          time.perf_counter() - t0))
                 for seed, (result, wall) in zip(seeds, outcomes, strict=True):
@@ -251,6 +271,12 @@ def main() -> int:
                         "realized_latency_ms": (
                             round(model.realized_mean_ms, 3) if model else latency_ms
                         ),
+                        "inflight": args.inflight,
+                        "max_inflight": ((args.max_inflight or 2)
+                                         if args.inflight == "supersede" else ""),
+                        "servers": args.servers if args.servers is not None else "",
+                        "latency_model": model.describe() if args.latency_model else "",
+                        "overhead_ms": 0.0,
                         "seed": seed,
                         "success": int(result.success),
                         "wall_s": round(wall, 3),

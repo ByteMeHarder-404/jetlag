@@ -8,13 +8,14 @@ import numpy as np
 import pytest
 
 from jetlag.presets import preset
-from jetlag.tune import Constant, Jitter, Trace, TuneReport, main, tune
+from jetlag.tune import Constant, Jitter, Model, Trace, TuneReport, main, tune
 
 
 def quick(target, **kw):
     built = preset("mock", max_ticks=80)
-    return tune(built.env, built.backend_for, target=target, latencies_ms=[0, 400],
-                episodes=4, bootstrap=50, progress=None, **kw)
+    kw.setdefault("latencies_ms", [0, 400])
+    return tune(built.env, built.backend_for, target=target, episodes=4, bootstrap=50,
+                progress=None, **kw)
 
 
 def test_runs_every_cell_on_the_same_seeds():
@@ -30,7 +31,9 @@ def test_runs_every_cell_on_the_same_seeds():
 
 
 @pytest.mark.parametrize("target", [250, Constant(250), Jitter(250, 1.0),
-                                    Trace((120.0, 400.0, 260.0, 90.0))])
+                                    Trace((120.0, 400.0, 260.0, 90.0)),
+                                    Model("ar1:mean=250,cv=0.5,rho=0.8"),
+                                    "two_state:normal=150,slow=600"])
 def test_every_kind_of_target_runs_and_recommends(target):
     report = quick(target, strategies=None)
     rec = report.recommend()
@@ -88,3 +91,24 @@ def test_curve_fit_never_rises():
     report = quick(None)
     for s in report.strategies:
         assert (np.diff(report.curve(s)["fit"]) <= 1e-12).all()
+
+
+def test_several_inflight_policies_become_separate_candidates(tmp_path):
+    report = quick(300, inflight=("wait", "supersede"))
+    assert "open_loop [wait]" in report.candidates
+    assert "open_loop [supersede]" not in report.candidates  # open loop never overlaps
+    assert "receding_horizon [supersede]" in report.candidates
+    stats = report.at_target()
+    assert set(stats) == set(report.candidates)
+    assert all(st["n"] == 4 for st in stats.values())
+    assert report.recommend()["strategy"] in report.candidates
+    assert "[supersede]" in report.to_markdown()
+    # The curve always uses the first policy.
+    assert {r["inflight"] for r in report.rows if r["condition"] == "curve"} == {"wait"}
+    header = report.save_csv(tmp_path / "e.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert header.startswith("condition,candidate,strategy,inflight")
+
+
+def test_an_unknown_inflight_policy_is_rejected():
+    with pytest.raises(ValueError):
+        quick(300, latencies_ms=None, inflight=("eventually",))

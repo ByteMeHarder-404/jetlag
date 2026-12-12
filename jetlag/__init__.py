@@ -13,7 +13,7 @@ Minimal use::
     from jetlag.executor.strategies import LatencyAwareBlend
 
     backend = ScriptedBackend(line_path([0, 0], [1, 0]), horizon=16, noise=0.02)
-    ex = Executor(backend, LatencyAwareBlend(k=8, window=6), latency=6)
+    ex = Executor(backend, LatencyAwareBlend(k=8, window=6), latency_ms=200, rate_hz=30)
     for t in range(120):
         action = ex.step(Observation(tick=t, state=state))
         state = env.step(action)
@@ -35,7 +35,7 @@ from .executor.strategies import (
 )
 from .types import Chunk, Observation
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "Backend",

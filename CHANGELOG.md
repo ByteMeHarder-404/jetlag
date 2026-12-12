@@ -4,6 +4,70 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] — 2026-12-13
+
+Latency becomes realistic and requests become schedulable: latency in milliseconds, correlated and
+measured latency models, overlapping and cancelled requests, queueing servers, and a method's own
+compute charged to its latency.
+
+### Added
+
+- `jetlag.latency`: latency models with a common base, `LatencyModel`. New: `AR1Lognormal`
+  (correlated consecutive requests, same marginal as the lognormal), `TwoStateLatency` (a normal
+  and a slow state, switching as a Markov chain), and a block-bootstrap mode for `TraceLatency`
+  (`mode="block"`) that keeps short-range correlation in a measured trace. `parse_model` builds a
+  model from a spec such as `"ar1:mean=300,cv=0.5,rho=0.8"`. Every model draws by request number,
+  so strategies stay paired.
+- `Executor(latency_ms=...)`: latency in milliseconds (a number, a model or a callable), converted
+  at the backend's control rate.
+- In-flight policies: `Executor(inflight="wait" | "supersede" | "cancel", max_inflight=...)`.
+  Under `supersede`, a chunk overtaken by one from a newer observation is dropped. Strategies see
+  the policy as `ExecutorContext.may_overlap`.
+- `Executor(servers=n)`: requests queue for `n` inference servers instead of computing
+  concurrently.
+- Compute charging: `Strategy.overhead_ms` is added to every request's latency;
+  `Executor(compute="measured")` also adds the measured time of each `predict` call.
+- `jetlag measure` and `jetlag.measure`: time a policy's `predict` on your machine, save the trace,
+  and fit lognormal and AR(1) models to it.
+- Metrics: `n_wasted` (cancelled or dropped requests), `effective_latency_ms` and
+  `mean_action_age_ms`, in `StitchMetrics` and in the results format, with columns for the in-flight
+  policy, servers, latency model and charged compute.
+- `jetlag tune`: `--target-model SPEC` (and a `Model` target, or a spec string as `target`),
+  `--trace-mode block`, and `--inflight` to compare in-flight policies at the target; wasted
+  requests in the report.
+- `jetlag report` states the compute charged to each strategy and warns if a strategy's runs mix
+  different charges.
+- `benchmarks/run.py`: `--latency-model`, `--inflight`, `--max-inflight`, `--servers`.
+- `jetlag.plot.timeline`: one row per request showing computing, arrival and use, with cancelled
+  and dropped requests, stalls and seams marked; several logs side by side.
+- `examples/`: runnable scripts for wrapping your own policy, measuring latency and tuning,
+  benchmarking your own method, and comparing in-flight policies. Each is tested in CI.
+- Results: wait / supersede / cancel on ACT-ALOHA (`benchmarks/results/aloha_inflight/`,
+  `scripts/analyze_inflight.py`, "Request scheduling" in `docs/benchmarks.md`). Overlapping
+  requests lift temporal ensembling at 800 ms from 0.44 to 0.68; they do not fix receding horizon.
+- `CONTRIBUTING.md` and issue templates for bugs, new methods, and new policies or simulators.
+- Graphs: `jetlag.plot.tolerance` (a metric against latency, 95% intervals), `tradeoff`
+  (success against smoothness at one latency), `compare` (e.g. wait / supersede / cancel per
+  strategy) and `latency` (a measured trace with its fitted model), on any results files. On the
+  command line as `jetlag plot tolerance|tradeoff|compare|latency`, and `jetlag measure --plot`.
+  Conditions that differ are drawn as separate series, never averaged; each baseline keeps one
+  colour in every graph. `examples/05_graphs.py` draws them all.
+
+### Changed
+
+- The tune and benchmark report graphs use the same fixed strategy colours as `jetlag plot`.
+- The latency models moved from `jetlag.sim.latency` to `jetlag.latency`; the old import path
+  still works.
+- The v1 benchmark protocols accept only episodes run as before (`inflight="wait"`, constant
+  latency, no server limit). Baselines declare no overhead, so no published number changes.
+- `Episode` equality treats missing (NaN) metrics as equal.
+
+### Deprecated
+
+- `Executor(latency=<ticks>)`, as a tick count or a `tick -> ticks` callable. Use `latency_ms`. It
+  emits a `DeprecationWarning` and will be removed no earlier than 0.5.0. A latency model passed as
+  `latency` is read as milliseconds, without a warning.
+
 ## [0.2.0] — 2026-12-10
 
 Benchmarks become reusable: any execution method can now be run under the published protocols and

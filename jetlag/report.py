@@ -104,6 +104,11 @@ class BenchReport:
         cell = self.cells.get(strategy, {}).get(float(latency_ms), {})
         return float(np.mean(list(cell.values()))) if cell else float("nan")
 
+    def overhead_ms(self, strategy: str) -> float:
+        """Compute charged per request to ``strategy`` (its declared ``overhead_ms``)."""
+        values = {e.overhead_ms for e in self.episodes if e.strategy == strategy}
+        return max(values) if values else 0.0
+
     def mean(self, metric: str, strategy: str, latency_ms: float) -> float:
         values = [getattr(e, metric) for e in self.episodes
                   if e.strategy == strategy and e.latency_ms == latency_ms
@@ -127,6 +132,7 @@ class BenchReport:
                          if lat in self.cells[s]} for s in self.cells},
             "seam": {s: {f"{lat:g}": self.mean("mean_boundary_jump", s, lat) for lat in lats
                          if lat in self.cells[s]} for s in self.cells},
+            "overhead_ms": {s: self.overhead_ms(s) for s in self.cells},
             "comparisons": [c.__dict__ for c in self.comparisons],
             "l_max": [{k: (v.tolist() if isinstance(v, np.ndarray) else v)
                        for k, v in t.items()} for t in self.tolerances],
@@ -169,6 +175,11 @@ class BenchReport:
             lines.append(f"| {_label(s)} | " + " | ".join(
                 f"{self.success(s, lat):.2f}" if lat in self.cells[s] else "-"
                 for lat in lats) + " |")
+        charged = {s: self.overhead_ms(s) for s in self.cells if self.overhead_ms(s) > 0}
+        if charged:
+            lines += ["", "Compute charged per request, added to every request's latency: "
+                      + ", ".join(f"{_label(s)} {ms:g} ms" for s, ms in charged.items())
+                      + ". Column latencies are before this charge."]
         lines += ["", "Mean jerk / seam jump (action units), not tested:", "", head, rule]
         for s in self.cells:
             lines.append(f"| {_label(s)} | " + " | ".join(
@@ -212,14 +223,19 @@ class BenchReport:
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt  # noqa: PLC0415
 
+        from .plot import series_colours  # noqa: PLC0415
+
         rel = self.protocol.threshold == "tau_rel"
+        colours = series_colours(t["strategy"] for t in self.tolerances)
         fig, ax = plt.subplots(figsize=(8.5, 4.8), constrained_layout=True)
         for t in self.tolerances:
             lmax = (f"{_fmt(t['rel'])} (tau_rel {t['tau_rel']:.2f})" if rel
                     else _fmt(t["abs"]))
-            (line,) = ax.plot(t["lats"], t["fit"], "-", linewidth=2,
-                              label=f"{_label(t['strategy'])}: L_max {lmax}")
-            ax.plot(t["lats"], t["p"], "o", color=line.get_color(), markersize=4)
+            colour = colours[t["strategy"]]
+            ax.plot(t["lats"], t["fit"], "-", linewidth=2, color=colour,
+                    label=f"{_label(t['strategy'])}: L_max {lmax}")
+            ax.plot(t["lats"], t["p"], "o", color=colour, markersize=5,
+                    markeredgecolor="white", markeredgewidth=1)
         if not rel:
             ax.axhline(self.protocol.tau, linestyle="--", color="grey", linewidth=1)
         ax.set_title(f"{self.protocol.name}", loc="left")
@@ -296,6 +312,11 @@ def analyze(protocol: str | Protocol, episodes: Sequence[Episode], *,
         if e.strategy in cells:
             cells[e.strategy].setdefault(e.latency_ms, {})[e.seed] = int(e.success)
     for s in cells:
+        charged = {e.overhead_ms for e in grid if e.strategy == s}
+        if len(charged) > 1:
+            warnings.append(f"{s} was run with different compute charges "
+                            f"({', '.join(f'{x:g}' for x in sorted(charged))} ms); "
+                            "its cells mix runs that are not comparable")
         cells[s] = dict(sorted(cells[s].items()))
         for lat, by_seed in cells[s].items():
             if len(by_seed) < len(p.seeds):

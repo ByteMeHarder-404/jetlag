@@ -69,6 +69,15 @@ EPISODE_FIELDS = [
     "mean_boundary_jump",
     "max_boundary_jump",
     "wall_s",
+    # Added in 0.3.0; older files read them as the defaults below.
+    "inflight",
+    "max_inflight",
+    "servers",
+    "latency_model",
+    "overhead_ms",
+    "effective_latency_ms",
+    "mean_action_age_ms",
+    "n_wasted",
 ]
 """CSV columns, in order. The same columns ``benchmarks/run.py`` writes."""
 
@@ -94,7 +103,7 @@ def _float(text: Any) -> float:
     return float(text)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Episode:
     """One episode: the conditions it ran under and what happened.
 
@@ -125,8 +134,31 @@ class Episode:
     mean_boundary_jump: float = math.nan
     max_boundary_jump: float = math.nan
     wall_s: float = math.nan
+    inflight: str = "wait"
+    max_inflight: int | None = None
+    servers: int | None = None
+    latency_model: str = ""
+    """Empty for constant latency (with ``latency_cv`` for the lognormal runs
+    before 0.3.0); otherwise the model's label, e.g. ``ar1(mean=300,cv=0.5,rho=0.8)``."""
+    overhead_ms: float = 0.0
+    effective_latency_ms: float = math.nan
+    mean_action_age_ms: float = math.nan
+    n_wasted: int | None = None
     source: str = field(default="", compare=False)
     """The file this episode was read from (empty if created in memory)."""
+
+    def _values(self) -> tuple:
+        # NaN marks a missing measurement; two missing values are equal.
+        return tuple("nan" if isinstance(v, float) and math.isnan(v) else v
+                     for f in fields(self) if f.compare for v in (getattr(self, f.name),))
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Episode):
+            return NotImplemented
+        return self._values() == other._values()
+
+    def __hash__(self) -> int:
+        return hash(self._values())
 
     @property
     def seam(self) -> float:
@@ -168,6 +200,14 @@ class Episode:
             mean_boundary_jump=_float(row.get("mean_boundary_jump")),
             max_boundary_jump=_float(row.get("max_boundary_jump")),
             wall_s=_float(row.get("wall_s")),
+            inflight=str(row.get("inflight") or "wait"),
+            max_inflight=_int(row.get("max_inflight")),
+            servers=_int(row.get("servers")),
+            latency_model=str(row.get("latency_model") or ""),
+            overhead_ms=_float(row.get("overhead_ms") or 0.0),
+            effective_latency_ms=_float(row.get("effective_latency_ms")),
+            mean_action_age_ms=_float(row.get("mean_action_age_ms")),
+            n_wasted=_int(row.get("n_wasted")),
             source=source,
         )
 
@@ -242,7 +282,8 @@ def load_episodes(
     kept: dict[tuple, Episode] = {}
     for ep in episodes:
         key = (ep.backend, ep.strategy, ep.k, ep.window, ep.latency_ms, ep.latency_cv,
-               ep.request_delay, ep.blend_steps, ep.blend_weight, ep.seed)
+               ep.request_delay, ep.blend_steps, ep.blend_weight, ep.inflight,
+               ep.max_inflight, ep.servers, ep.latency_model, ep.overhead_ms, ep.seed)
         if key in kept:
             if kept[key].outcome != ep.outcome:
                 raise ResultsError(

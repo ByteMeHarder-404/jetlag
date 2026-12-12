@@ -135,3 +135,35 @@ def test_committed_results_all_load():
         episodes = load_episodes(root / sub, dedupe=False)
         assert episodes, sub
         assert all(not math.isnan(e.latency_ms) for e in episodes)
+
+
+def test_old_files_read_as_the_default_scheduling(tmp_path):
+    (ep,) = load_episodes(write(tmp_path / "x.csv", MID, [row()]))
+    assert ep.inflight == "wait" and ep.max_inflight is None and ep.servers is None
+    assert ep.latency_model == "" and ep.overhead_ms == 0.0
+    assert ep.n_wasted is None  # not recorded before 0.3.0
+    assert math.isnan(ep.effective_latency_ms) and math.isnan(ep.mean_action_age_ms)
+
+
+def test_scheduling_columns_round_trip_and_separate_runs(tmp_path):
+    sup = row(seed=3, inflight="supersede", max_inflight=2, servers=1,
+              latency_model="ar1(mean=300,cv=0.5,rho=0.8)", overhead_ms=25.0,
+              effective_latency_ms=330.0, mean_action_age_ms=410.0, n_wasted=4)
+    ep = Episode.from_row(sup)
+    assert Episode.from_row(ep.to_row()) == ep
+    assert (ep.inflight, ep.max_inflight, ep.servers, ep.n_wasted) == ("supersede", 2, 1, 4)
+    # The same seed under another policy is another run, not a conflict.
+    write(tmp_path / "a.csv", EPISODE_FIELDS, [row(seed=3)])
+    write(tmp_path / "b.csv", EPISODE_FIELDS, [row(seed=3, success=0, inflight="cancel")])
+    assert len(load_episodes(tmp_path)) == 2
+
+
+def test_v1_protocols_refuse_other_scheduling():
+    from jetlag.bench import get
+
+    protocol = get("mock/v1")
+    base = row(backend=protocol.preset, k=protocol.k, window=protocol.window)
+    assert protocol.accepts(Episode.from_row(base))
+    for change in ({"inflight": "supersede"}, {"servers": 1},
+                   {"latency_model": "ar1(mean=300,cv=0.5,rho=0.8)"}):
+        assert not protocol.accepts(Episode.from_row({**base, **change}))

@@ -3,7 +3,7 @@
 **Choose and tune how to run an action-chunking robot policy under inference latency.**
 
 [![CI](https://github.com/ByteMeHarder-404/jetlag/actions/workflows/ci.yml/badge.svg)](https://github.com/ByteMeHarder-404/jetlag/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.3.0-blue)](https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/ByteMeHarder-404/jetlag/blob/main/pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/ByteMeHarder-404/jetlag/blob/main/LICENSE)
 
@@ -32,7 +32,15 @@ strategy holds up, how much latency each one tolerates, and how confident that a
   pre-specified paired analysis.
 - **Five strategies, one interface.** Open loop, receding horizon, temporal ensembling, latency-aware
   blending, and a port of LeRobot 0.7's aligned merge, all swappable behind one `Executor`.
-- **Realistic latency.** Constant, lognormal jitter, or replay of measured traces.
+- **Realistic latency.** In milliseconds: constant, lognormal jitter, correlated (AR(1)) and
+  two-state slowdowns, or replay of a trace; `jetlag measure` records one on your hardware and
+  fits the models to it.
+- **Request scheduling.** Wait for each request, let new requests supersede pending ones, or cancel
+  them; one inference server or many; a method's own compute charged to its latency. Wasted
+  requests, effective latency and action age are reported.
+- **Graphs.** `jetlag plot` turns any results directory into success-against-latency curves,
+  success-against-smoothness trade-offs and side-by-side comparisons, all with 95% intervals;
+  `jetlag measure --plot` draws your latency trace, and `jetlag.plot.timeline` one episode.
 - **Any policy.** Anything that maps an observation to a chunk: LeRobot checkpoints (ACT and
   Diffusion Policy backends included), your own model, or a remote API.
 - **Validated on real policies.** Benchmarks on LeRobot ACT (ALOHA) and Diffusion Policy (Push-T),
@@ -89,8 +97,32 @@ Tune on a built-in preset:
 ```bash
 jetlag tune --preset gripper --target 300                 # constant 300 ms
 jetlag tune --preset gripper --target-jitter 300 0.5      # lognormal, mean 300 ms
+jetlag tune --preset gripper --target-model ar1:mean=300,cv=0.5,rho=0.8 \
+            --inflight wait supersede                     # correlated; compare in-flight policies
 jetlag tune --preset aloha --target-trace latencies.csv   # measured, one ms per line
 ```
+
+Measure your policy's latency on your machine, then tune for it:
+
+```bash
+jetlag measure --preset pusht --n 200 --out pusht_trace.csv --plot pusht_latency.png
+jetlag tune --preset pusht --target-trace pusht_trace.csv --trace-mode block
+```
+
+Graph any results (`pip install "jetlag[plot]"`):
+
+```bash
+jetlag plot tolerance results/                       # success against latency
+jetlag plot tradeoff results/ --latency-ms 500       # success against jerk
+jetlag plot compare results/ --across inflight --latency-ms 500
+```
+
+![Success against latency for ACT on ALOHA](https://raw.githubusercontent.com/ByteMeHarder-404/jetlag/main/benchmarks/figures/graph_tolerance.png)
+
+Runnable starting points, each a single file that runs in seconds on a CPU, are in
+[`examples/`](https://github.com/ByteMeHarder-404/jetlag/tree/main/examples): wrap your own
+policy, measure latency and tune, benchmark your own method, compare in-flight policies, draw
+every graph.
 
 Tune on your own policy and simulator:
 
@@ -132,14 +164,23 @@ class MyPolicy(Backend):
         chunk = my_model(obs.state, obs.image)   # your network
         return self._check(chunk)                # validates shape and finiteness
 
-executor = Executor(MyPolicy(), LatencyAwareBlend(k=10, window=16), latency=10)  # 10 ticks = 200 ms
+executor = Executor(MyPolicy(), LatencyAwareBlend(k=10, window=16), latency_ms=200)
 for t in range(n_ticks):
     action = executor.step(Observation(tick=t, state=state, image=frame))
     state, frame = sim.step(action)
 ```
 
-`latency` is a tick count or a function `tick -> ticks`. Policies that condition on observation
-history can override `Backend.observe`, which the executor calls on every tick.
+`latency_ms` is a number, a latency model such as `AR1Lognormal(300, cv=0.5, rho=0.8)`, or a
+function `tick -> ms`; `inflight="supersede"` lets requests overlap. See
+[latency and request scheduling](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/api.md#latency-and-request-scheduling).
+Policies that condition on observation history can override `Backend.observe`, which the executor
+calls on every tick.
+
+`jetlag.plot.timeline` shows what the executor did: which request was computing, which chunk drove
+the robot, and where it stalled or switched. Here, the same episode under the three in-flight
+policies:
+
+![Timeline of one episode under the wait, supersede and cancel in-flight policies](https://raw.githubusercontent.com/ByteMeHarder-404/jetlag/main/benchmarks/figures/inflight_timeline.png)
 
 ## Strategies
 
@@ -199,11 +240,11 @@ deployment, such as LeRobot's async inference. Details of the simulation model a
 
 ## Roadmap
 
-- Asynchronous request handling: cancellation and multiple requests in flight.
-- Correlated and out-of-order latency models.
+- Policy-aware execution methods that query the policy more than once per request (bidirectional
+  decoding, inpainting), with their compute charged.
+- Real-Time Chunking.
+- VLA backends and LIBERO.
 - Reaction to mid-chunk world changes as a measured metric.
-- Joint tuning of the replan interval `k` and blend window for every strategy.
-- More tasks and policies (ALOHA insertion, VLA checkpoints).
 
 ## Documentation
 
@@ -212,6 +253,8 @@ deployment, such as LeRobot's async inference. Details of the simulation model a
 | [docs/benchmarks.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md) | Full benchmark results, methodology, metrics and simulation model |
 | [docs/bench.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/bench.md) | Benchmark protocols: running them, adding your method, results format, versioning |
 | [docs/api.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/api.md) | Public API, writing a strategy, and the stability policy |
+| [examples/](https://github.com/ByteMeHarder-404/jetlag/tree/main/examples) | Runnable scripts: your policy, measure and tune, benchmark your method, in-flight policies, graphs |
+| [CONTRIBUTING.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/CONTRIBUTING.md) | Adding a method, a policy, a simulator, results or a latency trace |
 | [kaggle/README.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/kaggle/README.md) | Running the GPU benchmarks on Kaggle |
 | [CHANGELOG.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md) | Release notes |
 

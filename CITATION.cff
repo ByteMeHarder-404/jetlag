@@ -6,8 +6,8 @@ authors:
   - given-names: "Akshat"
     family-names: "Bhalani"
     alias: "ByteMeHarder-404"
-version: 0.2.0
-date-released: 2026-12-10
+version: 0.3.0
+date-released: 2026-12-13
 license: MIT
 repository-code: "https://github.com/ByteMeHarder-404/jetlag"
 url: "https://github.com/ByteMeHarder-404/jetlag"

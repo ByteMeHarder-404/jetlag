@@ -33,7 +33,7 @@ sys.path.insert(0, str(REPO / "benchmarks"))
 
 from jetlag import EuclideanSpace, Executor  # noqa: E402
 from jetlag.metrics import summarize  # noqa: E402
-from jetlag.sim import rollout_env, ticks_for_ms  # noqa: E402
+from jetlag.sim import rollout_env  # noqa: E402
 
 SWEEP_CSV = REPO / "benchmarks" / "results" / "aloha_sweep_n20.csv"
 
@@ -73,8 +73,9 @@ def committed(latency_ms: float) -> dict:
         }
 
 
-def episode(env, policy, make_strategy, ticks: int, seed: int):
-    executor = Executor(policy, make_strategy(), latency=ticks, space=EuclideanSpace())
+def episode(env, policy, make_strategy, latency_ms: float, seed: int):
+    executor = Executor(policy, make_strategy(), latency_ms=latency_ms, rate_hz=env.rate_hz,
+                        space=EuclideanSpace())
     t0 = time.perf_counter()
     result = rollout_env(executor, env, seed=seed)
     wall = time.perf_counter() - t0
@@ -106,15 +107,14 @@ def main() -> int:
     print(f"policy fingerprint: {fp:.4f} rad (published {FINGERPRINT}) -> "
           f"{'same policy' if fp_ok else 'DIFFERENT POLICY OR NORMALIZATION'}", flush=True)
     strategies = build_strategies(20, 20, None)
-    ticks = ticks_for_ms(args.latency_ms, eager_env.rate_hz)
     reference = committed(args.latency_ms)
 
     failures = []
     t_eager = t_lazy = 0.0
     for name in args.strategies:
         for seed in args.seeds:
-            r_e, a_e, m_e, w_e = episode(eager_env, policy, strategies[name], ticks, seed)
-            r_l, a_l, m_l, w_l = episode(lazy_env, policy, strategies[name], ticks, seed)
+            r_e, a_e, m_e, w_e = episode(eager_env, policy, strategies[name], args.latency_ms, seed)
+            r_l, a_l, m_l, w_l = episode(lazy_env, policy, strategies[name], args.latency_ms, seed)
             t_eager += w_e
             t_lazy += w_l
 

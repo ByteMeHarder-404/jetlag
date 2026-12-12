@@ -152,6 +152,15 @@ class StitchMetrics:
     mean_boundary_jump: float
     max_boundary_jump: float
     tracking_error: float | None = None
+    n_wasted: int = 0
+    """Requests cancelled or dropped on arrival: compute that never moved the robot."""
+    mean_action_age_ms: float = float("nan")
+    """How old the executed plan is: mean over ticks of the time since the
+    observation the acting chunk was computed from. Latency plus how far into
+    a chunk the robot runs before replacing it."""
+    effective_latency_ms: float = float("nan")
+    """Mean time from observation to arrival over requests that arrived,
+    including queueing and charged compute; the warm-start request excluded."""
 
     def as_dict(self) -> dict[str, float | int | None]:
         return self.__dict__.copy()
@@ -170,6 +179,13 @@ def summarize(
     """
     space = space or EuclideanSpace()
     jumps = boundary_jumps(log, space, dims=dims)
+    tick_ms = 1000.0 / log.rate_hz
+    t_obs = {c.cid: c.t_obs for c in log.chunks}
+    ages = [r.t - t_obs[r.source] for r in log.records
+            if r.source is not None and r.source in t_obs]
+    wasted = {c.cid for c in log.cancelled}
+    waits = [c.t_arrive - c.t_obs for c in log.chunks
+             if c.cid not in wasted and not c.meta.get("warm")]
     return StitchMetrics(
         n_ticks=len(log.records),
         n_requests=log.n_requests,
@@ -181,4 +197,7 @@ def summarize(
         tracking_error=(
             None if reference is None else tracking_error(log.actions, reference, space)
         ),
+        n_wasted=log.n_wasted,
+        mean_action_age_ms=float(np.mean(ages)) * tick_ms if ages else float("nan"),
+        effective_latency_ms=float(np.mean(waits)) * tick_ms if waits else float("nan"),
     )

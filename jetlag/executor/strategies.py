@@ -37,6 +37,12 @@ class Strategy(ABC):
 
     name: str = "strategy"
 
+    overhead_ms: float = 0.0
+    """Compute this strategy adds to every request, in milliseconds, beyond the
+    policy's own inference: extra samples, guidance steps, a search over
+    candidates. The executor adds it to each request's latency, so a method that
+    costs more time is measured with that time. Every built-in strategy is 0."""
+
     def reset(self) -> None:
         """Clear per-episode state. Default: nothing to do."""
 
@@ -73,6 +79,8 @@ class OpenLoop(Strategy):
     name = "open_loop"
 
     def should_request(self, ctx: ExecutorContext) -> bool:
+        # Always waits for the pending request, whatever the executor's in-flight
+        # policy: running a chunk to its end and then asking is what open loop is.
         if ctx.pending:
             return False
         if not ctx.chunks:
@@ -139,10 +147,13 @@ class RecedingHorizon(Strategy):
         return low if low == high else int(self._rng.integers(low, high + 1))
 
     def should_request(self, ctx: ExecutorContext) -> bool:
-        if ctx.pending:
+        if ctx.pending and not ctx.may_overlap:
             return False
-        if not ctx.chunks:
+        if not ctx.chunks and not ctx.pending:
             return True
+        # Due every k ticks since the last request was issued. With requests
+        # allowed to overlap this holds even while waiting with no chunk in
+        # hand, so a stall does not turn into a request on every tick.
         if ctx.ticks_since_request < self.k:
             return False
         # Due. Wait the drawn extra ticks, counted from the moment it became

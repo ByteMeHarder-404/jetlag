@@ -15,7 +15,14 @@ it when constructed.
 
 from .env import AlohaEnv, ChunkEnv, LazyFrame, MockAlohaEnv, PushTEnv, ticks_for_ms
 from .gripper import FloatingGripperEnv, quat_wxyz_to_xyzw, quat_xyzw_to_wxyz
-from .latency import LognormalLatency, TraceLatency, load_trace
+from .latency import (
+    AR1Lognormal,
+    LatencyModel,
+    LognormalLatency,
+    TraceLatency,
+    TwoStateLatency,
+    load_trace,
+)
 from .rollout import EpisodeResult, rollout, rollout_env
 
 __all__ = [
@@ -28,7 +35,10 @@ __all__ = [
     "PushTEnv",
     "ticks_for_ms",
     "LazyFrame",
+    "LatencyModel",
     "LognormalLatency",
+    "AR1Lognormal",
+    "TwoStateLatency",
     "TraceLatency",
     "load_trace",
     "FloatingGripperEnv",

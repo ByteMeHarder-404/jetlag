@@ -1,0 +1,29 @@
+name: New execution method
+description: Propose or contribute a way of running chunked policies under latency.
+labels: [method]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Method
+      description: Name, and paper or reference implementation if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: needs
+    attributes:
+      label: What it needs from the policy
+      description: Only `predict(obs)`, or more (several samples per request, conditioning on committed actions, gradients)? How much compute does it add per request?
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: How to check the implementation
+      description: A published number or reference output it should reproduce before benchmark results are reported.
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to implement it myself.

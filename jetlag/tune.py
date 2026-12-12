@@ -37,7 +37,7 @@ import csv
 import math
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -51,7 +51,7 @@ from .analysis import (
     mcnemar_exact,
     wilson,
 )
-from .executor.core import Executor
+from .executor.core import INFLIGHT_POLICIES, Executor
 from .executor.pose import EuclideanSpace
 from .executor.strategies import (
     LatencyAwareBlend,
@@ -59,11 +59,11 @@ from .executor.strategies import (
     RecedingHorizon,
     TemporalEnsemble,
 )
+from .latency import LatencyModel, LognormalLatency, TraceLatency, load_trace, parse_model
 from .metrics import summarize
-from .sim.latency import LognormalLatency, TraceLatency, load_trace
 from .sim.rollout import rollout_env
 
-__all__ = ["tune", "TuneReport", "Constant", "Jitter", "Trace", "default_strategies"]
+__all__ = ["tune", "TuneReport", "Constant", "Jitter", "Trace", "Model", "default_strategies"]
 
 
 # --------------------------------------------------------------------------- targets
@@ -76,7 +76,7 @@ class Constant:
     ms: float
 
     def model(self, seed: int, rate_hz: float):
-        return int(round(self.ms * rate_hz / 1000.0))
+        return float(self.ms)
 
     def describe(self) -> str:
         return f"constant {self.ms:g} ms"
@@ -116,12 +116,33 @@ class Trace:
                 f"p95 {np.percentile(values, 95):.0f} ms, {self.mode}")
 
 
+@dataclass(frozen=True)
+class Model:
+    """Any latency model, from a spec such as ``"ar1:mean=300,cv=0.5,rho=0.8"``
+    or ``"two_state:normal=200,slow=900"``; see :func:`jetlag.latency.parse_model`.
+    Use it for correlated latency: slow requests that come in runs."""
+
+    spec: str
+
+    def model(self, seed: int, rate_hz: float) -> LatencyModel:
+        return parse_model(self.spec, None, seed, rate_hz)
+
+    def describe(self) -> str:
+        return self.spec
+
+
+Target = Constant | Jitter | Trace | Model
+
+
 def _as_target(target):
-    if target is None or isinstance(target, Constant | Jitter | Trace):
+    if target is None or isinstance(target, Constant | Jitter | Trace | Model):
         return target
     if isinstance(target, int | float):
         return Constant(float(target))
-    raise TypeError("target must be a number of ms, Constant, Jitter or Trace")
+    if isinstance(target, str):
+        return Model(target)
+    raise TypeError("target must be a number of ms, a latency spec, Constant, Jitter, Trace "
+                    "or Model")
 
 
 # --------------------------------------------------------------------------- strategies
@@ -145,11 +166,14 @@ class TuneReport:
     rows: list[dict]
     strategies: list[str]
     latencies_ms: list[float]
-    target: Constant | Jitter | Trace | None
+    target: Target | None
     tau: float
     tau_rel: float
     episodes: int
     bootstrap: int = 2000
+    candidates: list[str] = field(default_factory=list)
+    """What was compared at the target: strategy names, or ``"strategy [policy]"``
+    when several in-flight policies were tried."""
 
     # -- curves
 
@@ -204,8 +228,9 @@ class TuneReport:
     def at_target(self) -> dict[str, dict]:
         """Per strategy: success with an interval, and smoothness, at the target."""
         out = {}
-        for s in self.strategies:
-            rows = [r for r in self.rows if r["condition"] == "target" and r["strategy"] == s]
+        for s in self.candidates or self.strategies:
+            rows = [r for r in self.rows if r["condition"] == "target"
+                    and r.get("candidate", r["strategy"]) == s]
             if not rows:
                 continue
             k = sum(r["success"] for r in rows)
@@ -215,6 +240,7 @@ class TuneReport:
                 "jerk": float(np.mean([r["jerk"] for r in rows])),
                 "seam": float(np.mean([r["seam"] for r in rows])),
                 "stalls": float(np.mean([r["stalls"] for r in rows])),
+                "wasted": float(np.mean([r.get("wasted", 0) for r in rows])),
                 "by_seed": {r["seed"]: r["success"] for r in rows},
             }
         return out
@@ -258,8 +284,9 @@ class TuneReport:
     def save_csv(self, path) -> Path:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        fields = ["condition", "strategy", "latency_ms", "target", "seed", "success", "jerk",
-                  "seam", "stalls", "n_ticks", "wall_s"]
+        fields = ["condition", "candidate", "strategy", "inflight", "latency_ms", "target", "seed",
+                  "success", "jerk", "seam", "stalls", "wasted", "action_age_ms", "n_ticks",
+                  "wall_s"]
         with path.open("w", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
             writer.writeheader()
@@ -275,13 +302,15 @@ class TuneReport:
             lines += ["## Recommendation", "",
                       f"At **{self.target.describe()}**: use **{rec['strategy']}**.", "",
                       rec["reason"], "",
-                      "| strategy | success [95%] | jerk | seam | stalls/episode |",
-                      "|---|---|---|---|---|"]
+                      "| strategy | success [95%] | jerk | seam | stalls/episode "
+                      "| wasted requests/episode |",
+                      "|---|---|---|---|---|---|"]
             for s, st in self.at_target().items():
                 lo, hi = st["ci"]
                 mark = " **(recommended)**" if s == rec["strategy"] else ""
                 lines.append(f"| {s}{mark} | {st['success']:.2f} [{lo:.2f}, {hi:.2f}] | "
-                             f"{st['jerk']:.4g} | {st['seam']:.4g} | {st['stalls']:.1f} |")
+                             f"{st['jerk']:.4g} | {st['seam']:.4g} | {st['stalls']:.1f} | "
+                             f"{st.get('wasted', 0.0):.1f} |")
             lines.append("")
         if self.latencies_ms:
             lines += ["## Latency tolerance", "",
@@ -314,14 +343,18 @@ class TuneReport:
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt  # noqa: PLC0415
 
+        from .plot import series_colours  # noqa: PLC0415
+
+        colours = series_colours(self.strategies)
         fig, ax = plt.subplots(figsize=(8.5, 4.8), constrained_layout=True)
         for s in self.strategies:
             c = self.curve(s)
             if not len(c["n"]):
                 continue
-            (line,) = ax.plot(c["latencies_ms"], c["fit"], "-", linewidth=2,
-                              label=f"{s}: L_max {self.tolerance(s)['l_max']}")
-            ax.plot(c["latencies_ms"], c["success"], "o", color=line.get_color(), markersize=4)
+            ax.plot(c["latencies_ms"], c["fit"], "-", linewidth=2, color=colours[s],
+                    label=f"{s}: L_max {self.tolerance(s)['l_max']}")
+            ax.plot(c["latencies_ms"], c["success"], "o", color=colours[s], markersize=5,
+                    markeredgecolor="white", markeredgewidth=1)
         ax.axhline(self.tau, linestyle="--", color="grey", linewidth=1)
         ax.set_xlabel("inference latency (ms)")
         ax.set_ylabel("task success (dots observed, line fit)")
@@ -338,15 +371,17 @@ class TuneReport:
 # --------------------------------------------------------------------------- runner
 
 
-def _episode(env, backend, strategy, latency, seed, metric_dims, max_ticks):
+def _episode(env, backend, strategy, latency_ms, seed, metric_dims, max_ticks, rate, inflight):
     space = EuclideanSpace()
-    executor = Executor(backend, strategy, latency=latency, space=space)
+    executor = Executor(backend, strategy, latency_ms=latency_ms, rate_hz=rate, space=space,
+                        inflight=inflight)
     t0 = time.perf_counter()
     result = rollout_env(executor, env, seed=seed, max_ticks=max_ticks)
     m = summarize(result.log, space, dims=metric_dims)
     return {
         "seed": seed, "success": int(result.success), "jerk": m.jerk,
         "seam": m.mean_boundary_jump, "stalls": m.n_stalls, "n_ticks": m.n_ticks,
+        "wasted": m.n_wasted, "action_age_ms": m.mean_action_age_ms,
         "wall_s": round(time.perf_counter() - t0, 3),
     }
 
@@ -366,6 +401,7 @@ def tune(
     max_ticks: int | None = None,
     bootstrap: int = 2000,
     progress: Callable[[str], None] | None = print,
+    inflight: Sequence[str] = ("wait",),
 ) -> TuneReport:
     """Measure each strategy's latency tolerance and recommend one for ``target``.
 
@@ -373,8 +409,10 @@ def tune(
         env: A :class:`~jetlag.sim.ChunkEnv` with ``success``.
         backend_for: ``seed -> Backend``. Called once per episode; return the
             same object every time if the policy is expensive to build.
-        target: Your latency: a number of milliseconds, :class:`Constant`,
-            :class:`Jitter` or :class:`Trace`. ``None`` skips the recommendation.
+        target: Your latency: a number of milliseconds, a latency spec such as
+            ``"ar1:mean=300,cv=0.5,rho=0.8"``, or :class:`Constant`,
+            :class:`Jitter`, :class:`Trace` or :class:`Model`. ``None`` skips the
+            recommendation.
         strategies: ``name -> (seed -> Strategy)``. Default: the four standard
             ones at ``k = 20``.
         latencies_ms: Constant latencies for the tolerance curve. Must start at
@@ -388,6 +426,11 @@ def tune(
         max_ticks: Episode cap; default the environment's.
         bootstrap: Resamples for the L_max intervals.
         progress: Called with a line of text per finished cell; ``None`` for quiet.
+        inflight: In-flight policies to compare at the target (``"wait"``,
+            ``"supersede"``, ``"cancel"``; see :class:`~jetlag.Executor`). With
+            more than one, every (strategy, policy) pair is a candidate and the
+            recommendation names both. The tolerance curve uses the first. Open
+            loop never overlaps requests, so it is run under ``"wait"`` only.
     """
     strategies = strategies or default_strategies()
     target = _as_target(target)
@@ -396,32 +439,46 @@ def tune(
     rate = float(getattr(env, "rate_hz", 30.0))
     rows: list[dict] = []
 
-    def run_cell(condition, name, latency_ms, make_latency, label):
+    policies = list(dict.fromkeys(inflight))
+    if not policies:
+        raise ValueError("inflight needs at least one policy")
+    unknown = [p for p in policies if p not in INFLIGHT_POLICIES]
+    if unknown:
+        raise ValueError(f"unknown inflight policy {unknown}; choose from {INFLIGHT_POLICIES}")
+
+    def run_cell(condition, name, policy, latency_ms, make_latency, label, candidate):
         t0 = time.perf_counter()
         before = len(rows)
         for seed in seeds:
             row = _episode(env, backend_for(seed), strategies[name](seed),
-                           make_latency(seed), seed, metric_dims, max_ticks)
-            row.update(condition=condition, strategy=name, latency_ms=latency_ms, target=label)
+                           make_latency(seed), seed, metric_dims, max_ticks, rate, policy)
+            row.update(condition=condition, strategy=name, inflight=policy,
+                       candidate=candidate, latency_ms=latency_ms, target=label)
             rows.append(row)
         if progress:
             cell = rows[before:]
             rate_ = sum(r["success"] for r in cell) / len(cell)
-            progress(f"{condition:<6} {name:<22} {label:<36} success {rate_:.2f}  "
+            progress(f"{condition:<6} {candidate:<34} {label:<36} success {rate_:.2f}  "
                      f"({time.perf_counter() - t0:.1f} s)")
 
     for lat in latencies:
         for name in strategies:
-            ticks = int(round(lat * rate / 1000.0))
-            run_cell("curve", name, lat, lambda seed, t=ticks: t, f"{lat:g} ms")
+            run_cell("curve", name, policies[0], lat, lambda seed, ms=lat: ms, f"{lat:g} ms",
+                     name)
+    candidates: list[str] = []
     if target is not None:
-        for name in strategies:
-            run_cell("target", name, math.nan, lambda seed: target.model(seed, rate),
-                     target.describe())
+        for policy in policies:
+            for name in strategies:
+                if policy != "wait" and name == "open_loop":
+                    continue  # identical to "wait": open loop never overlaps requests
+                candidate = name if len(policies) == 1 else f"{name} [{policy}]"
+                candidates.append(candidate)
+                run_cell("target", name, policy, math.nan,
+                         lambda seed: target.model(seed, rate), target.describe(), candidate)
 
     return TuneReport(rows=rows, strategies=list(strategies), latencies_ms=latencies,
                       target=target, tau=tau, tau_rel=tau_rel, episodes=episodes,
-                      bootstrap=bootstrap)
+                      bootstrap=bootstrap, candidates=candidates)
 
 
 # --------------------------------------------------------------------------- CLI
@@ -437,7 +494,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     group.add_argument("--target", type=float, help="your latency, constant, in ms")
     group.add_argument("--target-jitter", type=float, nargs=2, metavar=("MEAN_MS", "CV"))
     group.add_argument("--target-trace", help="file of measured latencies in ms")
-    p.add_argument("--trace-mode", choices=["sequential", "bootstrap"], default="sequential")
+    group.add_argument("--target-model", metavar="SPEC",
+                       help='a latency model, e.g. "ar1:mean=300,cv=0.5,rho=0.8" or '
+                            '"two_state:normal=200,slow=900"')
+    p.add_argument("--trace-mode", choices=["sequential", "block", "bootstrap"],
+                   default="sequential")
+    p.add_argument("--inflight", nargs="+", default=["wait"],
+                   choices=["wait", "supersede", "cancel"],
+                   help="in-flight policies to compare at the target")
     p.add_argument("--latencies-ms", type=float, nargs="*",
                    default=[float(x) for x in range(0, 1001, 100)])
     p.add_argument("--episodes", type=int, default=20)
@@ -451,20 +515,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     built = preset(args.preset)
     k = args.k or built.defaults.get("k", 20)
     window = args.window or built.defaults.get("window", 20)
-    target: Constant | Jitter | Trace | None
+    target: Target | None
     if args.target is not None:
         target = Constant(args.target)
     elif args.target_jitter:
         target = Jitter(*args.target_jitter)
     elif args.target_trace:
         target = Trace.from_file(args.target_trace, args.trace_mode)
+    elif args.target_model:
+        target = Model(args.target_model)
     else:
         target = None
 
     report = tune(built.env, built.backend_for, target=target,
                   strategies=default_strategies(k, window), latencies_ms=args.latencies_ms,
                   episodes=args.episodes, seed0=args.seed0, tau=args.tau,
-                  metric_dims=built.metric_dims)
+                  metric_dims=built.metric_dims, inflight=args.inflight)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "report.md").write_text(report.to_markdown(), encoding="utf-8")

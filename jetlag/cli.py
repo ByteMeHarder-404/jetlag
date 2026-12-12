@@ -5,6 +5,8 @@
     jetlag bench run pusht/v1 --out DIR    run it (admission first; resumable)
     jetlag report DIR... --protocol NAME   its pre-specified analysis
     jetlag tune --preset gripper --target 300
+    jetlag measure --preset pusht --out trace.csv   time your policy, save a trace
+    jetlag plot tolerance results/                  graphs from results or a trace
 
 ``python -m jetlag`` is the same command.
 """
@@ -110,6 +112,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .tune import main as tune_main  # noqa: PLC0415
 
         return tune_main(rest)
+    if command == "measure":
+        from .measure import main as measure_main  # noqa: PLC0415
+
+        return measure_main(rest)
+    if command == "plot":
+        from .plot import main as plot_main  # noqa: PLC0415
+
+        return plot_main(rest)
     print(f"jetlag: unknown command {command!r}\n\n{__doc__.strip()}", file=sys.stderr)
     return 2
 

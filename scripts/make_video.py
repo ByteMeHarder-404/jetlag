@@ -31,7 +31,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jetlag import EuclideanSpace, Executor  # noqa: E402
-from jetlag.sim import rollout_env, ticks_for_ms  # noqa: E402
+from jetlag.sim import rollout_env  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 SWEEP_CSV = REPO / "benchmarks" / "results" / "aloha_sweep_n20.csv"
@@ -201,13 +201,13 @@ def main() -> int:
 
     env, policy_for, strategies = build(args.backend, args.k, args.window)
     tap = FrameTap(env)
-    ticks = ticks_for_ms(args.latency_ms, env.rate_hz)
     expected = expected_outcomes(args.latency_ms, args.seed) if args.backend == "aloha" else {}
 
     runs, mismatches = [], []
     for name in args.strategies:
         executor = Executor(
-            policy_for(args.seed), strategies[name](), latency=ticks, space=EuclideanSpace()
+            policy_for(args.seed), strategies[name](), latency_ms=args.latency_ms,
+            rate_hz=env.rate_hz, space=EuclideanSpace(),
         )
         result = rollout_env(executor, tap, seed=args.seed)
         runs.append({

@@ -32,6 +32,7 @@ A protocol fixes everything that decides a number. `jetlag bench show pusht/v1` 
 | validation | open loop at 0 ms, seeds 0–99, must contain 0.83 | receding horizon at 0 ms, seeds 0–99, must contain 0.654 |
 | primary tests | every pair of baselines at 0, 200 and 500 ms | the same |
 | primary L_max threshold | τ = 0.80 | τ_rel = 0.9 × own 0 ms success |
+| latency and scheduling | constant latency; each request waits for the previous one (`inflight="wait"`), unlimited servers | the same |
 
 `mock/v1` runs in seconds with no simulator and no GPU. Use it to try the workflow; its numbers
 mean nothing.
@@ -81,6 +82,10 @@ What the runner guarantees:
 - **Resumable.** One CSV per (strategy, latency) cell, written row by row. Rerunning the same
   command skips finished cells, so a killed run resumes and a finished one can be extended with
   more strategies.
+- **Compute charged.** If your strategy declares `overhead_ms` (compute it spends per request,
+  see [writing a strategy](api.md#writing-a-strategy)), the runner adds it to every request's
+  latency and records it in the results, so a method that buys success with extra inference is
+  compared at the latency it would really have. The baselines declare none.
 - **Splittable.** `--latencies-ms` and `--seeds 200-224` run part of the grid; each part writes
   its own files, and `jetlag report` merges them.
 
@@ -123,6 +128,13 @@ A run directory holds one CSV per cell and a `manifest.json`.
 | `n_ticks`, `n_requests`, `n_switches`, `n_stalls` | episode length, policy calls, chunk switches, ticks with no chunk |
 | `jerk`, `mean_boundary_jump`, `max_boundary_jump` | smoothness ([metric definitions](benchmarks.md#metrics)) |
 | `wall_s` | wall-clock time of the episode |
+| `inflight`, `max_inflight`, `servers` | request scheduling ([in-flight policies](api.md#in-flight-policies)); `wait`, empty, empty under the v1 protocols |
+| `latency_model` | the latency model, e.g. `ar1(mean=300,cv=0.5,rho=0.8)`; empty for constant latency |
+| `overhead_ms` | compute charged per request by the strategy |
+| `effective_latency_ms`, `mean_action_age_ms`, `n_wasted` | observation-to-arrival time of the requests that arrived, mean age of the observation behind each executed action, and requests cancelled or dropped |
+
+Columns added in 0.3.0 are empty in files written earlier; such episodes read as `inflight="wait"`
+with no latency model, which is how they were run.
 
 **Manifest**: protocol, preset, policy and checkpoint revision, task, control rate, how each
 strategy was built (class and parameters for baselines, import path for challengers), latencies,

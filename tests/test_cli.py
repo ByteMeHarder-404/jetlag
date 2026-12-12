@@ -55,3 +55,16 @@ def test_bench_run_with_a_challenger(tmp_path, monkeypatch, capsys):
     assert read_manifest(out / "manifest.json").strategies["half"] == {
         "challenger": "cli_chal:factory"}
     assert "jetlag report" in capsys.readouterr().out
+
+
+def test_measure_writes_a_trace_that_loads(tmp_path, capsys):
+    from jetlag.latency import load_trace, parse_model
+
+    out = tmp_path / "trace.csv"
+    assert main(["measure", "--preset", "mock", "--n", "20", "--warmup", "2",
+                 "--out", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "20 calls after 2 warm-up" in text and "ar1:mean=" in text
+    assert len(load_trace(out)) == 20
+    spec = next(line.strip() for line in text.splitlines() if "ar1:mean=" in line)
+    parse_model(spec)  # the printed fit is a valid spec
