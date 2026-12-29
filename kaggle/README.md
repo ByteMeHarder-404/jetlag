@@ -51,6 +51,7 @@ kaggle kernels push -p /tmp/kpusht
 | `libero_followup` | GPU | Follows up the action check's observation mismatch (`scripts/libero_followup.py`): resets LeRobot's env and jetlag's with matched and unmatched seeds and reset histories, and records images and scene layouts. Only on GO, the same admission run on seeds 300-399 |
 | `libero_admit3` | GPU | The LIBERO admission run on its own: jetlag's receding horizon on seeds 300-399 against the recorded `lerobot-eval` reference, decided by `scripts/analyze_libero_admission.py` |
 | `libero_grid1`, `libero_grid2` | GPU | The `libero/v1` grid (four baselines at 0, 200 and 500 ms) and the same baselines under the measured `smolvla-libero-t4` latency trace, split across two parallel sessions: seeds 200-224 and 225-249. Blocks of five seeds; the session stops itself 11 h 50 min in, just short of Kaggle's 12 h limit, and lists unfinished blocks in `libero_grid_status.json` |
+| `videos` | GPU | The Push-T and LIBERO videos: each benchmark's own command with its published settings plus `--frames` for the episodes `scripts/make_video.py --choose` picks, then `make_video.py --from-frames`, which writes a video only if every outcome matches the published run |
 
 Everything the kernel prints is also in `results/kernel_run.log`. The kernel always exits 0, because a non-zero exit makes Kaggle discard the output files, including
 the partial results and logs a failed run needs. Cells stop starting before Kaggle's 12-hour limit.

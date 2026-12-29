@@ -239,6 +239,17 @@ sampled plans (descriptive, not tested). At 700 ms every replanning strategy pro
 episodes: a 15-action chunk executed 8 at a time leaves no overlap. Full tables and L_max:
 [benchmarks/figures/pusht.md](../benchmarks/figures/pusht.md).
 
+![All four strategies on one Push-T episode at 500 ms latency](../benchmarks/figures/pusht_500ms_seed235.gif)
+
+One episode, every strategy, 500 ms latency, real time ([mp4](../benchmarks/figures/pusht_500ms_seed235.mp4)).
+Receding horizon and blending push the T onto its target; open loop and ensembling run out of time.
+No outcome is typical here: the combination shown is the most common across the 50 seeds, but
+occurs on only 6 of them. The episode was picked by a rule fixed before any video was made: the
+most common combination of outcomes, then the seed whose jerk (averaged over the strategies) is
+closest to the median among those seeds (`scripts/make_video.py --choose pusht`). The frames come
+from rerunning the published command with `--frames`; all 200 rerun episodes reproduce their
+published rows exactly, wall-clock time aside.
+
 ## SmolVLA on LIBERO-Spatial
 
 ![Success vs latency, SmolVLA on LIBERO-Spatial](../benchmarks/figures/libero_latency_tolerance.png)
@@ -275,6 +286,17 @@ interval (400 ms = `k` ticks); here 500 ms is also exactly `k` ticks, and it kee
 ensembling has the lowest jerk at every latency, about half of receding horizon's, with blending in
 between (both descriptive, not tested). Full tables and L_max:
 [benchmarks/figures/libero.md](../benchmarks/figures/libero.md).
+
+![All four strategies on one LIBERO-Spatial episode at 500 ms latency](../benchmarks/figures/libero_500ms_seed202.gif)
+
+One episode, every strategy, 500 ms latency, real time ([mp4](../benchmarks/figures/libero_500ms_seed202.mp4)).
+Open loop runs out of time at 220 steps; receding horizon, ensembling and blending place the bowl
+within a tick of each other (steps 95, 95, 96). The combination shown is the most common across the
+50 seeds (17 of them), picked by the same rule as Push-T's (`scripts/make_video.py --choose
+libero`). The published grid ran five seeds per process, and an episode in LeRobot's LIBERO
+environment may depend on what ran before it, so the frames come from replaying seed 202's block
+from its start (seeds 200–202, one process per strategy); all 12 rerun episodes reproduce their
+published rows exactly, wall-clock time aside.
 
 ### Measured latency
 

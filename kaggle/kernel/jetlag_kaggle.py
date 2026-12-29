@@ -97,6 +97,15 @@ LIBERO_STOP_S = 11 * 3600 + 50 * 60
 LIBERO_BLOCK_GUARD_S = 12 * 60
 LIBERO_MAX_CONSECUTIVE_FAILURES = 3
 
+# MODE "videos": the Push-T and LIBERO videos. Each benchmark's own command with its
+# published settings, plus --frames for the candidate episodes that
+# `scripts/make_video.py --choose pusht|libero` picks (rule fixed 2026-12-29, before any
+# video was made). make_video.py writes a video only for a candidate whose four outcomes
+# all match the published run.
+VIDEO_STRATEGIES = LIBERO_GRID_STRATEGIES
+VIDEO_PUSHT_SEEDS = (235, 201, 248)
+VIDEO_LIBERO_SEEDS = (202, 221, 226)
+
 # MODE "pusht": Diffusion Policy on Push-T, the second learned policy. Cells as
 # in CUSTOM_CELLS, set in the push-time copy. No render gate (Push-T has no lazy
 # path); the validation cell (receding horizon k = 8 at 0 ms, LeRobot's own
@@ -617,6 +626,43 @@ def libero_admission3(results: pathlib.Path) -> int:
     return 0
 
 
+def videos_session() -> int:
+    """Rerun the chosen Push-T and LIBERO episodes as published, keeping frames; then videos."""
+    results = WORK / "results"
+    frames, rerun, out = results / "video_frames", results / "video_rerun", results / "video"
+    # Push-T as published: LeRobot 0.7.0, one batched process per strategy over all 50 seeds
+    # (batching changes float rounding, so the batch has to be the same). gym-pusht's own
+    # 680 px view, not the policy's 96 px input.
+    sh('pip install -q "lerobot[dataset,diffusion]==0.7.0" gym-pusht imageio-ffmpeg')
+    seeds = " ".join(map(str, VIDEO_PUSHT_SEEDS))
+    for s in VIDEO_STRATEGIES:
+        sh(f"cd {REPO} && python benchmarks/run.py --backend pusht --batch --strategies {s} "
+           f"--k 8 --window 8 --latencies-ms 500 --episodes 50 --seed0 200 "
+           f"--out {rerun / 'pusht' / f'pusht_{s}_500ms.csv'} --frames {frames / 'pusht'} "
+           f"--frames-seeds {seeds} --frames-source render")
+    sh(f"cd {REPO} && python scripts/make_video.py --backend pusht "
+       f"--from-frames {frames / 'pusht'} --seeds {seeds} --rerun {rerun / 'pusht'} "
+       f"--out-dir {out}")
+    # LIBERO as published: LeRobot 0.7.1, unbatched, five seeds per process in one
+    # environment. The chosen seed's block is replayed from its start, so the environment has
+    # the same reset history it had in the published run.
+    install_libero()
+    sh("pip install -q imageio-ffmpeg")
+    pick_renderer()
+    for seed in VIDEO_LIBERO_SEEDS:
+        start = 200 + (seed - 200) // LIBERO_BLOCK * LIBERO_BLOCK
+        for s in VIDEO_STRATEGIES:
+            sh(f"cd {REPO} && {LIBERO_RUN} --strategies {s} --k 10 --window 10 "
+               f"--latencies-ms 500 --episodes {seed - start + 1} --seed0 {start} "
+               f"--out {rerun / 'libero' / f'libero_{s}_s{start}_to_s{seed}.csv'} "
+               f"--frames {frames / 'libero'} --frames-seeds {seed}")
+        if sh(f"cd {REPO} && python scripts/make_video.py --backend libero "
+              f"--from-frames {frames / 'libero'} --seeds {seed} "
+              f"--rerun {rerun / 'libero'} --out-dir {out}") == 0:
+            break
+    return 0
+
+
 def sh_until(cmd: str, stop_at: float) -> int | None:
     """sh(), but the command is killed if it is still running at ``stop_at`` (epoch seconds).
 
@@ -708,6 +754,11 @@ def libero_grid_session(seeds: range) -> int:
 def main() -> int:
     has_gpu = sh("nvidia-smi") == 0
     locate_project()
+    if MODE == "videos":
+        if not has_gpu:
+            print("The videos rerun GPU benchmarks; they need a GPU.")
+            return 1
+        return videos_session()
     if MODE in LIBERO_GRID_HALVES:
         if not has_gpu:
             print("The LIBERO grid needs a GPU.")

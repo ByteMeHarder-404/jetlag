@@ -2,3 +2,5 @@
 * text=auto eol=lf
 *.png binary
 *.ipynb text eol=lf
+*.gif binary
+*.mp4 binary

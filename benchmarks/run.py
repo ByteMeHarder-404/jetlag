@@ -48,6 +48,68 @@ from jetlag.sim import rollout_env, ticks_for_ms  # noqa: E402
 FIELDS = EPISODE_FIELDS  # one definition of the CSV columns, in jetlag.results
 
 
+class FrameTap:
+    """Delegates to an environment and keeps one RGB frame per tick, for videos.
+
+    ``source="obs"`` keeps the camera image each observation already carries (what the
+    policy saw); ``"render"`` asks the environment for its own, usually larger, view.
+    Neither changes the episode. Frames are shrunk to at most ``size`` pixels on the longer
+    side as they are taken, so a long episode stays small in memory.
+    """
+
+    def __init__(self, env, source: str = "obs", size: int | None = 256):
+        self.env, self.source, self.size = env, source, size
+        self.frames: list[np.ndarray] = []
+
+    def __getattr__(self, name):
+        return getattr(self.env, name)
+
+    def reset(self, seed=None):
+        self.frames = []
+        obs = self.env.reset(seed=seed)
+        self._keep(obs)
+        return obs
+
+    def step(self, action):
+        obs, done, info = self.env.step(action)
+        self._keep(obs)
+        return obs, done, info
+
+    @property
+    def success(self):
+        return self.env.success
+
+    def _keep(self, obs):
+        frame = self.env.render() if self.source == "render" else obs.image
+        if frame is None:
+            return
+        frame = np.asarray(frame, dtype=np.uint8)
+        if self.size and max(frame.shape[:2]) > self.size:
+            from PIL import Image  # noqa: PLC0415 - only when frames are kept
+
+            h, w = frame.shape[:2]
+            scale = self.size / max(h, w)
+            size = (max(1, round(w * scale)), max(1, round(h * scale)))
+            frame = np.asarray(Image.fromarray(frame).resize(size, Image.BILINEAR))
+        self.frames.append(frame.copy())
+
+
+def run_episode(executor, env, seed, frames_to=None, source="obs", size=256, rate_hz=None):
+    """``rollout_env``, and if ``frames_to`` is a path, the episode's frames saved there."""
+    if frames_to is None:
+        return rollout_env(executor, env, seed=seed)
+    tap = FrameTap(env, source, size)
+    result = rollout_env(executor, tap, seed=seed)
+    if not tap.frames:  # the episode stands; only its video is lost
+        print(f"    no frames for seed {seed} (source {source!r})", flush=True)
+        return result
+    Path(frames_to).parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(frames_to, frames=np.stack(tap.frames), success=int(result.success),
+                        n_ticks=int(result.n_ticks), rate_hz=float(rate_hz or env.rate_hz),
+                        seed=int(seed))
+    return result
+
+
 def parse_delay(text: str | None) -> int | tuple[int, int]:
     """``"5"`` is a fixed 5-tick wait; ``"0:10"`` a uniform random wait in 0..10."""
     if not text:
@@ -113,7 +175,8 @@ def make_env_and_backend(args):
     return built.env, built.backend_for, built.name, built.metric_dims, built
 
 
-def run_cell_batched(built, make_strategy, seeds, latency_for, space, executor_options):
+def run_cell_batched(built, make_strategy, seeds, latency_for, space, executor_options,
+                     frames_for=lambda seed: None, frames_source="obs", frames_size=256):
     """All seeds of one cell at once, policy calls batched (``--batch``).
 
     Each episode gets its own environment, executor and episode backend; only
@@ -128,7 +191,7 @@ def run_cell_batched(built, make_strategy, seeds, latency_for, space, executor_o
         executor = Executor(coordinator.wrap(built.shared.episode(seed)), make_strategy(seed),
                             latency_ms=latency_for(seed), space=space, **executor_options)
         t0 = time.perf_counter()
-        result = rollout_env(executor, env, seed=seed)
+        result = run_episode(executor, env, seed, frames_for(seed), frames_source, frames_size)
         env.close()
         return result, time.perf_counter() - t0
 
@@ -186,8 +249,18 @@ def main() -> int:
                    help="most pending requests under supersede (default 2)")
     p.add_argument("--servers", type=int, default=None,
                    help="requests that compute at once (default: all; 1 = one GPU, queue)")
+    p.add_argument("--frames", default=None, metavar="DIR",
+                   help="save the camera frames of the --frames-seeds episodes here, one .npz "
+                        "per episode, for scripts/make_video.py; the episodes are unchanged")
+    p.add_argument("--frames-seeds", type=int, nargs="+", default=None)
+    p.add_argument("--frames-source", choices=["obs", "render"], default="obs",
+                   help="obs: the image the policy saw; render: the environment's own view")
+    p.add_argument("--frames-size", type=int, default=256,
+                   help="longest side of a saved frame, in pixels")
     p.add_argument("--out", default="benchmarks/results/sweep.csv")
     args = p.parse_args()
+    if args.frames and not args.frames_seeds:
+        p.error("--frames needs --frames-seeds")
     if args.latency_model and args.latency_cv > 0:
         p.error("give --latency-cv or --latency-model, not both")
 
@@ -243,9 +316,16 @@ def main() -> int:
                     return latency_ms
 
                 seeds = [args.seed0 + i for i in range(args.episodes)]
+
+                def frames_for(seed, name=name, latency_ms=latency_ms):
+                    if not args.frames or seed not in args.frames_seeds:
+                        return None
+                    return Path(args.frames) / f"{name}_{latency_ms:g}ms_s{seed}.npz"
+
                 if args.batch:
                     outcomes = run_cell_batched(built, make_strategy, seeds, latency_for, space,
-                                                executor_options)
+                                                executor_options, frames_for,
+                                                args.frames_source, args.frames_size)
                 else:
                     outcomes = []
                     for seed in seeds:
@@ -253,8 +333,9 @@ def main() -> int:
                         executor = Executor(make_backend(seed), make_strategy(seed),
                                             latency_ms=latency_for(seed), space=space,
                                             **executor_options)
-                        outcomes.append((rollout_env(executor, env, seed=seed),
-                                         time.perf_counter() - t0))
+                        result = run_episode(executor, env, seed, frames_for(seed),
+                                             args.frames_source, args.frames_size)
+                        outcomes.append((result, time.perf_counter() - t0))
                 for seed, (result, wall) in zip(seeds, outcomes, strict=True):
                     model = models.get(seed)
                     metrics = summarize(result.log, space, dims=metric_dims)

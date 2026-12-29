@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Videos of one Push-T and one LIBERO episode at 500 ms, beside the ALOHA one, in the README and
+  `docs/benchmarks.md`. Each episode is picked by a rule fixed before any video was made (the most
+  common combination of outcomes across the 50 seeds, then the median jerk), and its frames come
+  from rerunning the published command: every rerun episode reproduces its published row.
+- `benchmarks/run.py --frames DIR --frames-seeds ...` keeps the camera frames of chosen episodes
+  (`--frames-source render` for the environment's own view) without changing the episodes.
+- `scripts/make_video.py --choose` and `--from-frames`: the episode rule, and a video composed from
+  saved frames, written only if every outcome matches the published run.
+
+### Changed
+
+- `scripts/make_video.py` writes GIFs on one shared palette with the label colours kept exact:
+  about five times smaller for a rendered 3D scene.
+
 ## [0.4.0] — 2026-12-29
 
 Any policy, any simulator: one loader for LeRobot checkpoints, Gymnasium and LIBERO environments,

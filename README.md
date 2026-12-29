@@ -75,6 +75,24 @@ strategy holds up, how much latency each one tolerates, and how confident that a
   horizon's jerk. On the diffusion policy, averaging strategies show about 2× the jerk of plain
   replanning.
 
+<table>
+<tr>
+<td width="50%"><img src="https://raw.githubusercontent.com/ByteMeHarder-404/jetlag/main/benchmarks/figures/pusht_500ms_seed235.gif" alt="Diffusion Policy on Push-T at 500 ms latency: open loop, receding horizon, temporal ensembling and latency-aware blending on the same episode"></td>
+<td width="50%"><img src="https://raw.githubusercontent.com/ByteMeHarder-404/jetlag/main/benchmarks/figures/libero_500ms_seed202.gif" alt="SmolVLA on LIBERO-Spatial at 500 ms latency: open loop, receding horizon, temporal ensembling and latency-aware blending on the same episode"></td>
+</tr>
+<tr>
+<td><sub>Diffusion Policy on Push-T, 500 ms. Receding horizon and blending succeed; open loop and
+ensembling run out of time. The most common combination of outcomes, but only on 6 of 50 seeds:
+no strategy is significantly ahead here.</sub></td>
+<td><sub>SmolVLA on LIBERO-Spatial, 500 ms. Open loop runs out of time; the three replanning
+strategies finish within a tick of each other, as they do on 17 of 50 seeds.</sub></td>
+</tr>
+</table>
+
+<sub>Each episode was picked by a rule fixed before any video was made (the most common combination
+of outcomes across the benchmark's 50 seeds, then the median jerk), and every outcome shown matches
+the published run.</sub>
+
 The best strategy is policy-specific, which is why jetlag measures it on your policy rather than
 prescribing one. Full results: [docs/benchmarks.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md).
 
