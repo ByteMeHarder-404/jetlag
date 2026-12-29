@@ -37,7 +37,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jetlag.backends.lerobot_act import LeRobotACTBackend  # noqa: E402
+from jetlag.backends.lerobot import LeRobotBackend  # noqa: E402
 from jetlag.sim import AlohaEnv  # noqa: E402
 
 
@@ -60,8 +60,7 @@ def main() -> int:
           f"PYOPENGL_PLATFORM={os.environ.get('PYOPENGL_PLATFORM', '<unset>')}")
 
     env = AlohaEnv()
-    backend = LeRobotACTBackend(policy_path=args.policy, device=args.device,
-                                rate_hz=env.rate_hz)
+    backend = LeRobotBackend(policy_path=args.policy, device=args.device, rate_hz=env.rate_hz)
     print(f"device={backend.device} horizon={backend.horizon} ticks={args.ticks} k={args.k}")
 
     # Pass 1: the real thing. Executor logic is deliberately not involved — the

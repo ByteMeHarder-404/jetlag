@@ -139,7 +139,24 @@ Latency models, in `jetlag.latency` (also importable from `jetlag.sim`):
 `parse_model(spec, mean_ms=None, seed=0)` builds a model from a string such as
 `"lognormal:mean=300,cv=0.5"`, `"ar1:mean=300,cv=0.5,rho=0.8"`,
 `"two_state:normal=150,slow=600,p_slow=0.05,p_recover=0.3"` or
-`"trace:path=trace.csv,mode=block,block=20"`; `mean` (or `normal`) may come from `mean_ms`.
+`"trace:path=trace.csv,mode=block,block=20"` or `"trace:builtin=<name>"`; `mean` (or `normal`)
+may come from `mean_ms`. `builtin` names a trace shipped with the package
+(`jetlag.traces`): each one records the hardware and the library versions it was measured on.
+`jetlag.traces.available()` lists them. Shipped so far, 200 calls each:
+
+| name | policy | machine | mean |
+|---|---|---|---|
+| `act-aloha-cpu` | ACT, ALOHA cube transfer | Kaggle CPU (Intel Xeon @ 2.20 GHz) | 521 ms |
+| `act-aloha-t4` | ACT, ALOHA cube transfer | Kaggle Tesla T4 | 108 ms |
+| `diffusion-pusht-cpu` | Diffusion Policy, Push-T | Kaggle CPU (Intel Xeon @ 2.20 GHz) | 11.1 s |
+| `diffusion-pusht-t4` | Diffusion Policy, Push-T | Kaggle Tesla T4 | 1.82 s |
+| `smolvla-libero-t4` | SmolVLA, LIBERO-Spatial | Kaggle Tesla T4 | 542 ms |
+
+Each value is one full `predict` call as jetlag makes it: preprocessing, inference and
+postprocessing, with the simulator stepped between calls. A trace replays its measured values; it
+is not rescaled to another mean. The Diffusion Policy traces show why that policy is served on a
+GPU: 100 denoising steps per chunk take 11 s on CPU and 1.8 s on a T4. On the T4 that trace also
+drifts slowly upward over the run, and replay keeps that order.
 
 Every model draws by request number from its seed, so two strategies run with the same model and
 seed see the same sequence of latencies, whatever ticks they request on: comparisons are paired.
@@ -201,8 +218,29 @@ figure; needs the `plot` extra.
 | `ChunkEnv` | the environment protocol the rollout expects |
 | `MockAlohaEnv` | ALOHA's shapes without MuJoCo, for tests |
 | `AlohaEnv`, `PushTEnv`, `FloatingGripperEnv` | gym-aloha, gym-pusht and a MuJoCo gripper scene |
+| `GymnasiumEnv` | any Gymnasium environment, plus a function mapping its observation to a state and an optional image. Success comes from `info` (`is_success` or `success`, or a key or function you name) and latches for the episode |
+| `LiberoEnv` | one LIBERO suite. Seed `s` is task `s % n_tasks` and trial `s // 10` (or `// 90` for `libero_90`). 20 Hz, 7-D actions |
 | `ticks_for_ms(ms, rate_hz)` | convert a latency to control ticks |
 | `LatencyModel`, `LognormalLatency`, `AR1Lognormal`, `TwoStateLatency`, `TraceLatency`, `load_trace` | re-exported from `jetlag.latency` |
+
+`GymnasiumEnv(env, rate_hz=, observe=, success_key=None, success_fn=None, max_steps=None)` —
+`env` is an environment or a Gymnasium id. `observe(gym_observation)` returns an `Observation` or
+a mapping with `state` and optional `image`, `instruction` and `extra`.
+
+`LiberoEnv(suite="libero_spatial")` needs LeRobot's LIBERO extra. The SmolVLA finetune is
+`LeRobotBackend("lerobot/smolvla_libero")`; its cameras are renamed to match the checkpoint.
+
+```python
+from jetlag.backends.lerobot import LeRobotBackend
+
+policy = LeRobotBackend("lerobot/act_aloha_sim_transfer_cube_human", device="cuda")
+```
+
+`LeRobotBackend` loads ACT, Diffusion Policy, pi0, pi0.5, SmolVLA, or any other LeRobot checkpoint
+with the same layout. Named checkpoints are pinned to the revision their published numbers used;
+pass `revision=` to override. `episode(seed)` and `predict_batch` run several episodes through one
+forward pass. `LeRobotACTBackend` and `LeRobotDiffusionBackend` still work, emit a
+`DeprecationWarning`, and will be removed no earlier than 0.5.0.
 
 ## Metrics and statistics
 
@@ -308,7 +346,8 @@ May change in any release, without deprecation:
 
 - `jetlag.presets`: ready-made environment and policy pairs used by the benchmarks.
 - `jetlag.sim.batch`: batched inference across episodes.
-- `jetlag.backends.lerobot_act`, `jetlag.backends.lerobot_diffusion`: LeRobot checkpoints. They
-  follow LeRobot's API, which changes between its releases.
+- `jetlag.backends.lerobot`: the checkpoint loader follows LeRobot's API, which changes between
+  LeRobot's releases. The class names `LeRobotACTBackend` and `LeRobotDiffusionBackend` are
+  deprecated, as above, not experimental.
 - `jetlag.backends.pokebot`, `jetlag.backends.recording`: a remote API client, and recording and
   replay of a backend's responses.

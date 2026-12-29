@@ -12,6 +12,8 @@ either produces the same episodes.
   ``gym-aloha``, and a GPU or patience.
 * ``pusht`` - LeRobot Diffusion Policy on gym-pusht. Needs ``lerobot >= 0.7``
   and ``gym-pusht``. 10 Hz, so one tick is 100 ms.
+* ``libero`` - SmolVLA on LIBERO-Spatial. Needs LeRobot's LIBERO extra.
+  20 Hz, ten tasks, chunk 50. Seed ``s`` is task ``s % 10``, trial ``s // 10``.
 
 Heavy imports happen inside each function, so importing this module costs
 nothing.
@@ -25,7 +27,7 @@ from typing import Any
 
 __all__ = ["Preset", "preset", "PRESETS"]
 
-PRESETS = ("mock", "gripper", "aloha", "pusht")
+PRESETS = ("mock", "gripper", "aloha", "pusht", "libero")
 
 
 @dataclass
@@ -66,6 +68,9 @@ def preset(
     if name == "aloha":
         return _aloha(max_ticks, policy or "lerobot/act_aloha_sim_transfer_cube_human",
                       task or "gym_aloha/AlohaTransferCube-v0", device, verbose)
+    if name == "libero":
+        return _libero(max_ticks, policy or "lerobot/smolvla_libero",
+                       task or "libero_spatial", device, verbose)
     raise ValueError(f"unknown preset {name!r}; choose from {PRESETS}")
 
 
@@ -123,27 +128,29 @@ def _gripper(max_ticks, horizon, noise) -> Preset:
 
 
 def _aloha(max_ticks, policy_path, task, device, verbose) -> Preset:
-    from .backends.lerobot_act import LeRobotACTBackend  # noqa: PLC0415
+    from .backends.lerobot import LeRobotBackend  # noqa: PLC0415
     from .sim import AlohaEnv  # noqa: PLC0415
 
     env = AlohaEnv(task=task, max_steps=max_ticks)
-    policy = LeRobotACTBackend(policy_path=policy_path, device=device, rate_hz=env.rate_hz)
+    policy = LeRobotBackend(policy_path=policy_path, device=device, rate_hz=env.rate_hz)
     if verbose:
         print(
             f"loaded {policy_path}: horizon={policy.horizon} "
             f"action_dim={policy.action_dim} device={policy.device}",
             flush=True,
         )
-    # A GPU policy is loaded once and reused across episodes.
-    return Preset("aloha", env, lambda seed: policy, None, {"k": 20, "window": 20})
+    # ACT is deterministic, so a batched forward matches one-at-a-time calls
+    # up to float rounding. The weights are loaded once and shared.
+    return Preset("aloha", env, lambda seed: policy, None, {"k": 20, "window": 20},
+                  make_env=lambda: AlohaEnv(task=task, max_steps=max_ticks), shared=policy)
 
 
 def _pusht(max_ticks, policy_path, task, device, verbose) -> Preset:
-    from .backends.lerobot_diffusion import LeRobotDiffusionBackend  # noqa: PLC0415
+    from .backends.lerobot import LeRobotBackend  # noqa: PLC0415
     from .sim import PushTEnv  # noqa: PLC0415
 
     env = PushTEnv(task=task, max_steps=max_ticks)
-    policy = LeRobotDiffusionBackend(policy_path=policy_path, device=device, rate_hz=env.rate_hz)
+    policy = LeRobotBackend(policy_path=policy_path, device=device, rate_hz=env.rate_hz)
     if verbose:
         print(
             f"loaded {policy_path}: horizon={policy.horizon} "
@@ -160,3 +167,26 @@ def _pusht(max_ticks, policy_path, task, device, verbose) -> Preset:
     # k = 8 is LeRobot's n_action_steps for this checkpoint: its own protocol.
     return Preset("pusht", env, backend_for, None, {"k": 8, "window": 8},
                   make_env=lambda: PushTEnv(task=task, max_steps=max_ticks), shared=policy)
+
+
+def _libero(max_ticks, policy_path, task, device, verbose) -> Preset:
+    from .backends.lerobot import LeRobotBackend  # noqa: PLC0415
+    from .sim import LiberoEnv  # noqa: PLC0415
+
+    env = LiberoEnv(suite=task, max_steps=max_ticks)
+    policy = LeRobotBackend(policy_path=policy_path, device=device, rate_hz=env.rate_hz)
+    if verbose:
+        print(
+            f"loaded {policy_path}: horizon={policy.horizon} "
+            f"action_dim={policy.action_dim} device={policy.device} suite={task}",
+            flush=True,
+        )
+
+    def backend_for(seed: int):
+        policy.seed(seed)
+        return policy
+
+    # k = 10 executes the checkpoint's n_action_steps, which is how it was
+    # meant to be run: the whole chunk of 50 is a different, much weaker policy.
+    return Preset("libero", env, backend_for, None, {"k": 10, "window": 10},
+                  make_env=lambda: LiberoEnv(suite=task, max_steps=max_ticks), shared=policy)

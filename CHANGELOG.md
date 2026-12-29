@@ -4,6 +4,49 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.4.0] — 2026-12-29
+
+Any policy, any simulator: one loader for LeRobot checkpoints, Gymnasium and LIBERO environments,
+a third benchmark protocol (SmolVLA on LIBERO) with published baselines, latency traces measured on
+real hardware, and a documentation site.
+
+### Added
+
+- `LeRobotBackend`: one loader for a LeRobot checkpoint (ACT, Diffusion Policy, pi0, pi0.5,
+  SmolVLA, and any other policy in that layout). Named checkpoints stay pinned.
+  `episode` / `predict_batch` batch the forward pass, including ACT.
+- `GymnasiumEnv`: any Gymnasium environment, with an observation mapping and success taken from
+  `info` or a function you pass.
+- `LiberoEnv` and a `libero` preset: SmolVLA on any LIBERO suite. The seed selects the task and the
+  trial, so a block of seeds covers every task equally and strategies on one seed see the same
+  initial state. Every reset checks that the episode starts from the initial state its seed names
+  (`LiberoEnv.last_init_state`) and raises otherwise.
+- Protocol `libero/v1`: SmolVLA on LIBERO-Spatial, k = 10, latencies 0, 200 and 500 ms. Its
+  validation target, 0.90, was measured with LeRobot's own evaluator on the pinned checkpoint
+  (no published number describes it), and jetlag's driver matched it: 90/100 on the validation
+  seeds. Both runs are in `benchmarks/results/libero/validation`.
+- Published `libero/v1` baseline episodes: four strategies at 0, 200 and 500 ms, 50 paired seeds
+  each, in `benchmarks/results/libero`: run only your method (`--baselines` with no names) and
+  `jetlag report` pairs it with them. `benchmarks/libero_analysis.py` regenerates the tables and
+  figure. At 500 ms open loop falls to 0.30 while the replanning strategies stay at 0.64-0.72
+  (no significant difference among them).
+- The same baselines under SmolVLA's measured T4 latency trace, in
+  `benchmarks/results/libero_trace`, analysed by `scripts/analyze_libero_trace.py` (fixed before
+  the run): no strategy beats receding horizon; open loop is worse.
+- `trace:builtin=<name>`: replay a latency trace shipped with the package. The catalog records
+  the hardware and versions each trace was measured on. Included: ACT (ALOHA) and Diffusion
+  Policy (Push-T) on a Kaggle CPU and a Tesla T4, and SmolVLA (LIBERO-Spatial) on a Tesla T4.
+- `examples/06_your_simulator.py` and `colab/quickstart.ipynb` (mock preset, no GPU).
+- A documentation site workflow: the hand-written docs plus a generated API reference, published
+  to GitHub Pages.
+
+### Deprecated
+
+- `LeRobotACTBackend` and `LeRobotDiffusionBackend`. Use `LeRobotBackend`. They still work, emit a
+  `DeprecationWarning`, and will be removed no earlier than 0.5.0.
+
 ## [0.3.0] — 2026-12-13
 
 Latency becomes realistic and requests become schedulable: latency in milliseconds, correlated and

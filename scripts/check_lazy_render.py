@@ -93,12 +93,12 @@ def main() -> int:
 
     from run import build_strategies  # noqa: PLC0415
 
-    from jetlag.backends.lerobot_act import LeRobotACTBackend  # noqa: PLC0415
+    from jetlag.backends.lerobot import LeRobotBackend  # noqa: PLC0415
     from jetlag.sim import AlohaEnv  # noqa: PLC0415
 
     eager_env = AlohaEnv(lazy_render=False)
     lazy_env = AlohaEnv(lazy_render=True)
-    policy = LeRobotACTBackend(
+    policy = LeRobotBackend(
         policy_path="lerobot/act_aloha_sim_transfer_cube_human", rate_hz=eager_env.rate_hz
     )
     print(f"cpu: {cpu_model()}")

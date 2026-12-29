@@ -203,7 +203,8 @@ class TwoStateLatency(LatencyModel):
     request's regime is drawn from that long-run fraction.
 
     Args:
-        normal_ms, slow_ms: Mean latency in each regime.
+        normal_ms: Mean latency in the normal regime.
+        slow_ms: Mean latency in the slow regime.
         p_slow: Per-request probability of entering the slow regime.
         p_recover: Per-request probability of leaving it.
         cv: Lognormal spread within each regime; 0 for exactly the two values.
@@ -368,8 +369,11 @@ def parse_model(spec: str, mean_ms: float | None = None, seed: int = 0,
         two_state:slow_x=4,p_slow=0.05,p_recover=0.3      # slow = 4 x normal
         two_state:normal=200,slow=900
         trace:path=latencies.csv,mode=block,block=20
+        trace:builtin=act-aloha-t4,mode=sequential
 
     Constant latency needs no model: pass the number of milliseconds instead.
+    ``builtin`` names a trace shipped with jetlag (see :mod:`jetlag.traces`);
+    ``path`` names a file from ``jetlag measure``.
     """
     kind, _, rest = spec.partition(":")
     kind = kind.strip().lower().replace("-", "_")
@@ -398,10 +402,18 @@ def parse_model(spec: str, mean_ms: float | None = None, seed: int = 0,
         model = TwoStateLatency(normal, slow, num("p_slow", 0.05), num("p_recover", 0.3),
                                 num("cv", 0.0), rate_hz, seed)
     elif kind == "trace":
-        if "path" not in opts:
-            raise ValueError(f"latency spec {spec!r} needs path=")
-        model = TraceLatency(load_trace(opts.pop("path")), rate_hz, seed,
-                             mode=opts.pop("mode", "sequential"), block=int(num("block", 10)))
+        if "builtin" in opts and "path" in opts:
+            raise ValueError(f"latency spec {spec!r}: give path= or builtin=, not both")
+        if "builtin" in opts:
+            from .traces import load_builtin  # noqa: PLC0415
+
+            samples = load_builtin(opts.pop("builtin"))
+        elif "path" in opts:
+            samples = load_trace(opts.pop("path"))
+        else:
+            raise ValueError(f"latency spec {spec!r} needs path= or builtin=")
+        model = TraceLatency(samples, rate_hz, seed, mode=opts.pop("mode", "sequential"),
+                             block=int(num("block", 10)))
     else:
         raise ValueError(f"unknown latency model {kind!r}; choose lognormal, ar1, two_state "
                          "or trace")

@@ -1,0 +1,6 @@
+backend,strategy,k,window,latency_ms,latency_ticks,latency_cv,realized_latency_ms,request_delay,blend_steps,blend_weight,seed,success,n_ticks,n_requests,n_switches,n_stalls,jerk,mean_boundary_jump,max_boundary_jump,wall_s,inflight,max_inflight,servers,latency_model,overhead_ms,effective_latency_ms,mean_action_age_ms,n_wasted
+libero,latency_aware_blend,10,10,200.0,4,0.0,200.0,0,,,220,1,81,9,7,0,4457.007619588625,0.07809831595452679,0.17078210490933998,46.979,wait,,,,0.0,200.0,401.2345679012346,0
+libero,latency_aware_blend,10,10,200.0,4,0.0,200.0,0,,,221,1,145,15,14,0,3407.8235655309345,0.08972499327081894,0.2393634884244473,65.664,wait,,,,0.0,200.0,413.7931034482759,0
+libero,latency_aware_blend,10,10,200.0,4,0.0,200.0,0,,,222,0,220,22,21,0,7399.632495434695,0.2733888729312532,2.093807907017796,93.671,wait,,,,0.0,200.0,415.90909090909093,0
+libero,latency_aware_blend,10,10,200.0,4,0.0,200.0,0,,,223,1,85,9,8,0,3897.897644759443,0.10307948229688983,0.25771694200165474,43.781,wait,,,,0.0,200.0,405.88235294117646,0
+libero,latency_aware_blend,10,10,200.0,4,0.0,200.0,0,,,224,0,220,22,21,0,4203.562014614669,0.27414623963785006,2.032934260409709,95.265,wait,,,,0.0,200.0,415.90909090909093,0

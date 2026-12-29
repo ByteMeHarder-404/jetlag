@@ -45,8 +45,14 @@ kaggle kernels push -p /tmp/kpusht
 | `cells` | CPU | an explicit list of `benchmarks/run.py` cells (`CUSTOM_CELLS`) |
 | `pusht` | GPU | Diffusion Policy on Push-T: the validation cell first, then the cells in `PUSHT_CELLS`; stops if validation fails |
 | `video` | any | the README video (`scripts/make_video.py`) and the profiler |
+| `traces` | GPU or CPU | built-in latency traces for ACT (ALOHA) and Diffusion Policy (Push-T); the machine is detected and recorded; copied to `results/traces/` |
+| `libero` | GPU | SmolVLA on LIBERO-Spatial: one episode; LeRobot's own `lerobot-eval` as the reference; jetlag on seeds 100-199; a SmolVLA latency trace. Decide with `scripts/analyze_libero_admission.py` |
+| `libero_parity` | GPU | The LIBERO action check (`scripts/libero_parity.py`): which initial state each episode uses, then observation, preprocessing and action parity with `lerobot-eval`. Only if all pass, a fresh admission run on seeds 300-399 |
+| `libero_followup` | GPU | Follows up the action check's observation mismatch (`scripts/libero_followup.py`): resets LeRobot's env and jetlag's with matched and unmatched seeds and reset histories, and records images and scene layouts. Only on GO, the same admission run on seeds 300-399 |
+| `libero_admit3` | GPU | The LIBERO admission run on its own: jetlag's receding horizon on seeds 300-399 against the recorded `lerobot-eval` reference, decided by `scripts/analyze_libero_admission.py` |
+| `libero_grid1`, `libero_grid2` | GPU | The `libero/v1` grid (four baselines at 0, 200 and 500 ms) and the same baselines under the measured `smolvla-libero-t4` latency trace, split across two parallel sessions: seeds 200-224 and 225-249. Blocks of five seeds; the session stops itself 11 h 50 min in, just short of Kaggle's 12 h limit, and lists unfinished blocks in `libero_grid_status.json` |
 
-The kernel always exits 0, because a non-zero exit makes Kaggle discard the output files, including
+Everything the kernel prints is also in `results/kernel_run.log`. The kernel always exits 0, because a non-zero exit makes Kaggle discard the output files, including
 the partial results and logs a failed run needs. Cells stop starting before Kaggle's 12-hour limit.
 
 On a T4, the Push-T cells (50 episodes each, batched) take about 5 minutes each; a 20-cell session

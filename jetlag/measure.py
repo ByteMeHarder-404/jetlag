@@ -31,6 +31,8 @@ from typing import Any
 
 import numpy as np
 
+from .presets import PRESETS
+
 __all__ = ["Measurement", "measure", "main"]
 
 
@@ -200,12 +202,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="jetlag measure",
         description="Time a policy's predict() on this machine and save a latency trace.")
-    ap.add_argument("--preset", default="mock",
-                    help="environment (and default policy): mock, gripper, aloha, pusht")
+    ap.add_argument("--preset", default="mock", choices=PRESETS,
+                    help="environment (and default policy): " + ", ".join(PRESETS))
     ap.add_argument("--backend", default=None, metavar="MODULE:ATTR",
                     help="your policy instead of the preset's: a Backend, or a "
                          "callable returning one")
-    ap.add_argument("--policy", default=None, help="checkpoint for the aloha/pusht presets")
+    ap.add_argument("--policy", default=None, help="checkpoint for the aloha/pusht/libero presets")
     ap.add_argument("--device", default=None)
     ap.add_argument("--n", type=int, default=200, help="timed calls (default 200)")
     ap.add_argument("--warmup", type=int, default=10)

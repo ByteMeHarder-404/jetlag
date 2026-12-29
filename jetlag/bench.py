@@ -274,7 +274,45 @@ _MOCK = Protocol(
     bootstrap=200,
 )
 
-PROTOCOLS: dict[str, Protocol] = {p.name: p for p in (_ALOHA, _PUSHT, _MOCK)}
+LIBERO_REFERENCE: float = 0.90
+"""SmolVLA's LIBERO-Spatial success as measured by LeRobot's own evaluator
+(``lerobot-eval``, LeRobot 0.7.1) on the pinned checkpoint: 90/100, ten episodes
+per task, same horizon, rate and control mode. No published number describes
+this checkpoint, so the reference is measured, not quoted. jetlag's driver
+scored 90/100 on ``libero/v1``'s validation seeds (two-sided Fisher exact
+p = 1 against the reference)."""
+
+
+def _libero_protocol(reference: float) -> Protocol:
+    return Protocol(
+        name="libero/v1",
+        description=("SmolVLA on LIBERO-Spatial (MuJoCo, 20 Hz), chunk 50, k = 10. Ten tasks; "
+                     "seed s is task s % 10 and trial s // 10. Success: the suite's own check."),
+        preset="libero",
+        policy="lerobot/smolvla_libero",
+        policy_revision="1611e7bf8e0769ca05e39c7604fdee32a96dd82d",
+        task="libero_spatial",
+        k=10,
+        window=10,
+        strategies=("open_loop", "receding_horizon", "temporal_ensemble", "latency_aware_blend"),
+        latencies_ms=(0.0, 200.0, 500.0),
+        seeds=range(200, 250),
+        admission=Admission(
+            "receding_horizon", 0.0, range(300, 400), reference,
+            "lerobot-eval (LeRobot 0.7.1) on the pinned checkpoint: 90/100, "
+            "10 episodes per task, same horizon, rate and control mode",
+        ),
+        primary_latencies=(0.0, 500.0),
+        main=("open_loop", "receding_horizon", "temporal_ensemble", "latency_aware_blend"),
+        threshold="tau",
+    )
+
+
+_LIBERO = _libero_protocol(LIBERO_REFERENCE)
+
+_REGISTERED = [_ALOHA, _PUSHT, _LIBERO, _MOCK]
+
+PROTOCOLS: dict[str, Protocol] = {p.name: p for p in _REGISTERED}
 """Every protocol in jetlag-bench v1, by name."""
 
 
@@ -433,8 +471,9 @@ def run(
         baselines: Which baselines to run. Default all of the protocol's; pass
             ``[]`` to run only challengers (and compare against published
             baseline results by reporting both directories together).
-        latencies_ms, seeds: Subsets of the protocol's grid, to split a run
+        latencies_ms: A subset of the protocol's latencies, to split a run
             across machines. Values outside the protocol are refused.
+        seeds: A subset of the protocol's seeds, likewise.
         skip_admission: Run without the validation check. The manifest records
             it and the report marks every result provisional.
         batch: Run a cell's episodes side by side with batched policy calls.

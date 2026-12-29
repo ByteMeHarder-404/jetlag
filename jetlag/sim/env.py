@@ -172,7 +172,7 @@ class AlohaEnv(ChunkEnv):
             self._stop_eager_rendering()
 
         self.rate_hz = float(getattr(self.env.unwrapped, "fps", 50))
-        self.action_dim = int(np.prod(self.env.action_space.shape))
+        self.action_dim = int(np.prod(self.env.action_space.shape or ()))
         self._max_reward = getattr(self.env.unwrapped, "max_reward", 4)
         self._best_reward = 0.0
         self._tick = 0
@@ -192,7 +192,7 @@ class AlohaEnv(ChunkEnv):
         placeholder for the duration of the call. The real ``top`` frame is
         then rendered on demand by :class:`LazyFrame`, with the identical call.
         """
-        task = self.env.unwrapped._env.task
+        task = self.env.unwrapped._env.task  # type: ignore[attr-defined]  # gym-aloha internal
         original = task.get_observation
         placeholder = self._PLACEHOLDER
 
@@ -303,7 +303,7 @@ class PushTEnv(ChunkEnv):
         self.env = gym.make(task, obs_type=obs_type, max_episode_steps=self.max_steps)
         self.task = task
         self.rate_hz = float(self.env.unwrapped.metadata.get("render_fps", 10))
-        self.action_dim = int(np.prod(self.env.action_space.shape))
+        self.action_dim = int(np.prod(self.env.action_space.shape or ()))
         self._tick = 0
         self._success = False
         self.coverage = 0.0

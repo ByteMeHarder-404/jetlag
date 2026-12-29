@@ -8,6 +8,7 @@ Full results behind the summary in the [README](../README.md). Raw per-episode C
 - [Metrics](#metrics)
 - [ACT on ALOHA](#act-on-aloha)
 - [Diffusion Policy on Push-T](#diffusion-policy-on-push-t)
+- [SmolVLA on LIBERO-Spatial](#smolvla-on-libero-spatial)
 - [Scripted gripper in MuJoCo](#scripted-gripper-in-mujoco)
 - [Simulation model](#simulation-model)
 
@@ -237,6 +238,69 @@ about twice receding horizon's jerk even at 0 ms, consistent with averaging acro
 sampled plans (descriptive, not tested). At 700 ms every replanning strategy produces identical
 episodes: a 15-action chunk executed 8 at a time leaves no overlap. Full tables and L_max:
 [benchmarks/figures/pusht.md](../benchmarks/figures/pusht.md).
+
+## SmolVLA on LIBERO-Spatial
+
+![Success vs latency, SmolVLA on LIBERO-Spatial](../benchmarks/figures/libero_latency_tolerance.png)
+
+`lerobot/smolvla_libero` (pinned revision) on LIBERO-Spatial through `LiberoEnv`: a
+vision-language-action model, ten tasks, 220-step episodes, 20 Hz (one tick = 50 ms), 50-action
+chunks, `k = 10`. Four strategies × 3 latencies × 50 paired seeds; seed `s` is task `s % 10` and
+initial state `s // 10`. This is the `libero/v1` protocol: `jetlag report benchmarks/results/libero
+--protocol libero/v1` regenerates the analysis ([docs/bench.md](bench.md)).
+
+**Validation.** No published success rate describes this checkpoint, so the target was measured with
+LeRobot's own `lerobot-eval`: 90/100. Receding horizon at 0 ms in jetlag: **90/100 [0.83, 0.94]**
+([evidence](../benchmarks/results/libero/validation/README.md)).
+
+| strategy | 0 ms | 200 ms | 500 ms | jerk @ 500 ms | seam @ 500 ms |
+|---|---|---|---|---|---|
+| open loop | 0.68 | 0.70 | 0.30 | 5659 | 1.15 |
+| receding horizon | **0.88** | **0.82** | 0.64 | 5711 | 0.363 |
+| temporal ensemble | 0.76 | 0.70 | **0.72** | **2688** | **0.164** |
+| latency-aware blend | 0.78 | 0.72 | 0.66 | 4669 | 0.171 |
+
+Significant after Holm correction over the 12 primary comparisons (every pair at 0 and 500 ms):
+
+- At 500 ms, open loop is below every other strategy: −0.34 vs receding horizon, −0.42 vs
+  ensembling, −0.36 vs blending (corrected p ≤ 0.005).
+
+Nothing else survives correction. At 0 ms receding horizon is nominally ahead of every other
+strategy (+0.20 over open loop, 11 seeds to 1, corrected p = 0.057); at 500 ms the three replanning
+strategies are within 0.08 of each other. Only receding horizon reaches τ = 0.80 at all, up to
+200 ms (L_max 200 ms, interval [0, 200]).
+
+Receding horizon does not collapse here. On ALOHA it collapses once latency reaches its replan
+interval (400 ms = `k` ticks); here 500 ms is also exactly `k` ticks, and it keeps 0.64. Temporal
+ensembling has the lowest jerk at every latency, about half of receding horizon's, with blending in
+between (both descriptive, not tested). Full tables and L_max:
+[benchmarks/figures/libero.md](../benchmarks/figures/libero.md).
+
+### Measured latency
+
+The same four strategies and seeds, with each request's latency replayed from 200 SmolVLA inference
+times measured on a Kaggle T4 (`trace:builtin=smolvla-libero-t4`: mean 542 ms, 511-635 ms) instead
+of a constant. Each episode starts the trace at a point set by its seed, so every strategy sees the
+same latencies. The analysis was fixed before the run: each strategy against receding horizon, exact
+McNemar, Holm over 3 ([`scripts/analyze_libero_trace.py`](../scripts/analyze_libero_trace.py), data
+in [`benchmarks/results/libero_trace/`](../benchmarks/results/libero_trace/)).
+
+| strategy | success | 95% interval | jerk |
+|---|---|---|---|
+| receding horizon | 0.64 | [0.50, 0.76] | 6156 |
+| open loop | 0.24 | [0.14, 0.37] | 5888 |
+| temporal ensemble | **0.68** | [0.54, 0.79] | **2855** |
+| latency-aware blend | 0.66 | [0.52, 0.78] | 4727 |
+
+No strategy beats receding horizon. Open loop is worse (2 seeds to 22, corrected p = 0.0001);
+ensembling and blending are one or two episodes ahead of it, which is not significant (corrected
+p = 1). The rates are close to the constant 500 ms column above (descriptive; the trace mean is
+542 ms). With 50 seeds per cell, a small difference between the replanning strategies cannot be
+ruled out.
+
+**In practice:** for SmolVLA on LIBERO at about half a second of latency, keep replanning. Which
+replanning strategy you choose matters little for success here, and ensembling gives the smoothest
+motion.
 
 ## Scripted gripper in MuJoCo
 

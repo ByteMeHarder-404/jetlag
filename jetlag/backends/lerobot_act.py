@@ -24,6 +24,7 @@ method this install provides and reports clearly if none fit.
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -88,7 +89,15 @@ class LeRobotACTBackend(Backend):
         rate_hz: float = 50.0,
         horizon: int | None = None,
         revision: str | None = None,
+        _quiet: bool = False,
     ):
+        if not _quiet:
+            warnings.warn(
+                "LeRobotACTBackend is deprecated and will be removed no earlier than "
+                "0.5.0; use jetlag.backends.lerobot.LeRobotBackend",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         import torch  # noqa: PLC0415 — deliberately lazy
 
         self.torch = torch
@@ -276,3 +285,70 @@ class LeRobotACTBackend(Backend):
         # Trust the policy's real chunk length over the configured one.
         self.horizon, self.action_dim = int(actions.shape[0]), int(actions.shape[1])
         return self._check(actions)
+
+    def episode(self, seed: int = 0) -> ACTEpisode:
+        """One episode's view of this policy, for batched runs.
+
+        ACT's chunk call is a function of the observation, so episodes share the
+        network and keep no noise of their own. ``seed`` is accepted so every
+        batchable backend has the same ``episode(seed)`` signature.
+        """
+        return ACTEpisode(self, seed)
+
+    def predict_batch(self, episodes: list[ACTEpisode]) -> list[np.ndarray]:
+        """One chunk per episode, from one batched pass through the network.
+
+        Same inputs as calling :meth:`predict` on each observation. A
+        deterministic policy, so the only difference from one-at-a-time calls
+        is the float rounding of the batched matmuls.
+        """
+        if not episodes:
+            return []
+        torch = self.torch
+        observations: list[Observation] = []
+        for episode in episodes:
+            if episode.latest is None:
+                raise RuntimeError("observe() an episode before a batched predict")
+            observations.append(episode.latest)
+        batches = [self._batch(obs) for obs in observations]
+        keys = batches[0].keys()
+        stacked = {key: torch.cat([batch[key] for batch in batches], dim=0) for key in keys}
+        self.n_calls += len(episodes)
+        with torch.no_grad():
+            if self.manual_normalization:
+                actions = self._unnormalize_action(
+                    self._chunk_from_policy(self._normalize(stacked))
+                )
+            else:
+                actions = self._chunk_from_policy(stacked)
+        array = np.asarray(actions.float().cpu().numpy(), dtype=float)
+        if array.ndim != 3 or array.shape[0] != len(episodes):
+            raise ValueError(
+                f"batched ACT call returned {array.shape}, expected "
+                f"({len(episodes)}, chunk, action_dim)"
+            )
+        # One horizon for the shared policy: every row of a batch has the same length.
+        self.horizon, self.action_dim = int(array.shape[1]), int(array.shape[2])
+        return [self._check(row) for row in array]
+
+
+class ACTEpisode(Backend):
+    """One episode's view of a :class:`LeRobotACTBackend`: the latest observation,
+    the shared network."""
+
+    def __init__(self, parent: LeRobotACTBackend, seed: int = 0):
+        self.parent = parent
+        self.horizon = parent.horizon
+        self.action_dim = parent.action_dim
+        self.rate_hz = parent.rate_hz
+        self.latest: Observation | None = None
+        self.seed = int(seed)
+
+    def observe(self, obs: Observation) -> None:
+        self.latest = obs
+
+    def predict(self, obs: Observation) -> np.ndarray:
+        self.observe(obs)
+        chunk = self.parent.predict_batch([self])[0]
+        self.horizon, self.action_dim = self.parent.horizon, self.parent.action_dim
+        return chunk

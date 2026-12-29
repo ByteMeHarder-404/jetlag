@@ -9,9 +9,11 @@ starts if that exits cleanly. A wiring problem then costs a minute of GPU time
 instead of the whole session.
 """
 
+import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -52,6 +54,49 @@ CPU_DEADLINE_S = 11 * 3600  # CPU sessions also end at 12 h
 # is gated on the lazy-render check like every other CPU mode.
 CUSTOM_CELLS: list = []
 
+# MODE "traces": measure built-in latency traces. Each item is (preset, catalog
+# name); "{hw}" in the name becomes the machine (t4, p100, cpu). Empty means the
+# default: ACT on ALOHA and Diffusion Policy on Push-T. SmolVLA is measured in
+# MODE "libero", because LIBERO's MuJoCo pin conflicts with gym-aloha.
+TRACE_JOBS: list = []
+DEFAULT_TRACE_JOBS = [("aloha", "act-aloha-{hw}"), ("pusht", "diffusion-pusht-{hw}")]
+
+# MODE "libero": the reference run with LeRobot's own evaluator, then jetlag on
+# fresh seeds, then a SmolVLA trace. Settings match jetlag's LiberoEnv
+# (plan: notes, 2026-12-22). Fixed here, not in the push-time copy.
+SMOLVLA_LIBERO = "lerobot/smolvla_libero"
+SMOLVLA_LIBERO_REVISION = "1611e7bf8e0769ca05e39c7604fdee32a96dd82d"
+LIBERO_REFERENCE_SEED = 1000
+LIBERO_READMIT_SEEDS = range(100, 200)
+# Attempt 3, after the initial-state fix (fixed 2026-12-28). Runs only
+# if scripts/libero_parity.py (MODE "libero_parity") or
+# scripts/libero_followup.py (MODE "libero_followup") says GO, or directly with
+# MODE "libero_admit3" (plan fixed 2026-12-28, after the follow-up). Same rule,
+# same 2026-12-27 reference.
+LIBERO_READMIT3_SEEDS = range(300, 400)
+# The 2026-12-27 lerobot-eval reference, as published with libero/v1's validation evidence.
+LIBERO_REFERENCE_DIR = "benchmarks/results/libero/validation/libero_reference"
+
+# MODE "libero_grid1" / "libero_grid2": the libero/v1 grid (constant 0, 200, 500 ms) and the
+# SmolVLA trace experiment, split by seed across two parallel sessions. Each session runs every
+# cell on its half of seeds 200-249 (plan fixed 2026-12-18, rechecked 2026-12-28). Validation
+# is already done (benchmarks/results/libero/validation), so it is not rerun.
+LIBERO_GRID_HALVES = {"libero_grid1": range(200, 225), "libero_grid2": range(225, 250)}
+LIBERO_GRID_STRATEGIES = ("receding_horizon", "open_loop", "temporal_ensemble",
+                          "latency_aware_blend")
+# Primary latencies first, then the trace experiment, then 200 ms.
+LIBERO_GRID_ORDER = (0, 500, "trace", 200)
+LIBERO_TRACE = "smolvla-libero-t4"
+LIBERO_TRACE_MEAN_MS = 542  # the trace's mean; a label only, the trace is replayed as measured
+LIBERO_BLOCK = 5  # seeds per process: a block cut short loses at most this many episodes
+LIBERO_RUN = "python benchmarks/run.py --backend libero --device cuda"
+# Kaggle ends a session at 12 h and a killed session may lose its output, so the kernel stops
+# itself just short of that: a block still running at LIBERO_STOP_S is killed, and no block
+# starts unless it has LIBERO_BLOCK_GUARD_S left (five failed episodes take about 9 min).
+LIBERO_STOP_S = 11 * 3600 + 50 * 60
+LIBERO_BLOCK_GUARD_S = 12 * 60
+LIBERO_MAX_CONSECUTIVE_FAILURES = 3
+
 # MODE "pusht": Diffusion Policy on Push-T, the second learned policy. Cells as
 # in CUSTOM_CELLS, set in the push-time copy. No render gate (Push-T has no lazy
 # path); the validation cell (receding horizon k = 8 at 0 ms, LeRobot's own
@@ -74,10 +119,32 @@ DEADLINE_S = 9.5 * 3600
 
 STARTED = time.time()
 
+# Kaggle's own log has come back empty from several sessions, so everything the
+# kernel and its commands print is also written here, in the output.
+LOG = WORK / "results" / "kernel_run.log"
+
+
+class _Tee:
+    def __init__(self, stream, path: pathlib.Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream, self.file = stream, open(path, "a", encoding="utf-8")
+
+    def write(self, text):
+        self.stream.write(text)
+        self.file.write(text)
+        self.file.flush()
+
+    def flush(self):
+        self.stream.flush()
+        self.file.flush()
+
 
 def sh(cmd: str) -> int:
     print(f"\n>> {cmd}", flush=True)
-    return subprocess.run(cmd, shell=True).returncode
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    # pipefail keeps the command's exit code through the tee.
+    tee = ["bash", "-o", "pipefail", "-c", f"( {cmd} ) 2>&1 | tee -a {LOG}"]
+    return subprocess.run(tee).returncode
 
 
 def locate_project() -> None:
@@ -362,9 +429,312 @@ def video_and_profile() -> int:
     return rc
 
 
+def hardware() -> tuple[str, str]:
+    """(full name, short tag) of the accelerator, or of the CPU."""
+    out = subprocess.run("nvidia-smi --query-gpu=name --format=csv,noheader", shell=True,
+                         capture_output=True, text=True)
+    name = out.stdout.strip().splitlines()[0] if out.returncode == 0 and out.stdout.strip() else ""
+    if name:
+        tag = next((t for t in ("t4", "p100", "l4", "a100", "v100") if t in name.lower()), "gpu")
+        return name, tag
+    try:
+        cpu = next(line.split(":", 1)[1].strip() for line in open("/proc/cpuinfo")
+                   if line.startswith("model name"))
+    except (OSError, StopIteration):
+        cpu = "CPU"
+    return f"CPU ({cpu})", "cpu"
+
+
+def copy_traces_out() -> None:
+    """The repo copy is deleted at the end of the session; keep the traces."""
+    src = REPO / "jetlag" / "data" / "traces"
+    dst = WORK / "results" / "traces"
+    dst.mkdir(parents=True, exist_ok=True)
+    for path in src.glob("*"):
+        shutil.copy2(path, dst / path.name)
+    print(f"traces copied to {dst}: {sorted(p.name for p in dst.glob('*'))}")
+
+
+def record_trace(preset: str, name: str, has_gpu: bool) -> int:
+    full, tag = hardware()
+    device = "cuda" if has_gpu else "cpu"
+    return sh(
+        f"cd {REPO} && python scripts/record_builtin_trace.py --preset {preset} "
+        f"--name {name.format(hw=tag)} --hardware \"{full}\" --device {device}"
+    )
+
+
+def record_traces(has_gpu: bool) -> int:
+    """Time predict() for each job and write catalog entries, then copy them out."""
+    sh('pip install -q "lerobot[dataset,diffusion]" gym-pusht')
+    rc = 0
+    for preset, name in (TRACE_JOBS or DEFAULT_TRACE_JOBS):
+        rc = record_trace(preset, name, has_gpu) or rc
+    copy_traces_out()
+    return rc
+
+
+def install_libero() -> None:
+    """LeRobot's LIBERO extra, and not gym-aloha.
+
+    The LIBERO extra pins MuJoCo 3.3, while gym-aloha's dm-control wants 3.8.
+    Installing both leaves an environment that satisfies neither, so this mode
+    installs only what LIBERO needs.
+    """
+    sh("python --version")
+    # SmolVLM's processor imports num2words and lerobot[libero] does not install it.
+    # Pinned to the version the 2026-12-27 lerobot-eval reference ran on.
+    sh('pip install -q "lerobot[libero]==0.7.1" num2words')
+    sh("pip list | grep -i -E '^(mujoco|lerobot|gymnasium|torch|numpy|robosuite|hf-libero) '")
+
+
+def libero_reference(results: pathlib.Path) -> int:
+    """LeRobot's own evaluator on the pinned checkpoint: the admission reference.
+
+    Same settings as jetlag's LiberoEnv: spatial suite, 220 steps, 20 Hz,
+    relative control, 256 px cameras, fixed initial states, replan every 10.
+    The camera rename flag is not documented, so ``--help`` is logged and the
+    run is retried without it if the flag is refused.
+    """
+    out = results / "libero_reference"
+    out.mkdir(parents=True, exist_ok=True)
+    fetch = ("from huggingface_hub import snapshot_download; "
+             f"print(snapshot_download('{SMOLVLA_LIBERO}', revision='{SMOLVLA_LIBERO_REVISION}'))")
+    got = subprocess.run(["python", "-c", fetch], capture_output=True, text=True)
+    if got.returncode != 0:
+        print(got.stderr[-2000:])
+        print("REFERENCE: checkpoint download failed.")
+        return 1
+    policy_dir = got.stdout.strip().splitlines()[-1]
+    sh("lerobot-eval --help > " + str(out / "lerobot_eval_help.txt"))
+    base = (
+        f"lerobot-eval --policy.path={policy_dir} --policy.device=cuda "
+        "--policy.n_action_steps=10 --env.type=libero --env.task=libero_spatial "
+        "--env.control_mode=relative --env.init_states=true --env.episode_length=220 "
+        "--env.fps=20 --env.observation_height=256 --env.observation_width=256 "
+        "--eval.n_episodes=10 --eval.batch_size=1 --env.max_parallel_tasks=1 "
+        f"--seed={LIBERO_REFERENCE_SEED} --output_dir={out}/eval"
+    )
+    rename = ("--rename_map='{\"observation.images.image\": \"observation.images.camera1\", "
+              "\"observation.images.image2\": \"observation.images.camera2\"}'")
+    for variant, cmd in (("with rename_map", f"{base} {rename}"), ("without rename_map", base)):
+        print(f"REFERENCE: lerobot-eval {variant}", flush=True)
+        rc = sh(f"{cmd} 2>&1 | tee {out}/stdout_{variant.replace(' ', '_')}.txt")
+        if rc == 0:
+            (out / "variant.txt").write_text(variant + "\n")
+            return 0
+        shutil.rmtree(out / "eval", ignore_errors=True)
+    print("REFERENCE FAILED: no lerobot-eval number, so nothing can be admitted.")
+    return 1
+
+
+def libero_session() -> int:
+    """SmolVLA on LIBERO-Spatial: reference, jetlag on fresh seeds, then a trace.
+
+    The first admission (seeds 0-99, against the paper's 0.90) was abandoned:
+    that number does not describe this checkpoint. The decision is made later,
+    off Kaggle, by scripts/analyze_libero_admission.py; this kernel only writes
+    the episodes and prints the script's verdict for convenience.
+    """
+    probe = (
+        "import lerobot; print('lerobot', lerobot.__version__); "
+        "from lerobot.envs.configs import LiberoEnvConfig; "
+        "from lerobot.envs.factory import make_task_env; "
+        "import lerobot.sim.integrations.libero; "
+        "print('libero import ok', make_task_env.__name__, LiberoEnvConfig.__name__)"
+    )
+    if sh(f'python -c "{probe}"') != 0:
+        print("LIBERO IMPORT FAILED.")
+        return 1
+    results = WORK / "results"
+    results.mkdir(parents=True, exist_ok=True)
+    common = (
+        f"cd {REPO} && python benchmarks/run.py --backend libero --device cuda "
+        f"--strategies receding_horizon --k 10 --window 10 --latencies-ms 0"
+    )
+    first = LIBERO_READMIT_SEEDS.start
+    if sh(f"{common} --episodes 1 --seed0 {first} --out {results / 'libero_smoke.csv'}") != 0:
+        print("LIBERO SMOKE FAILED: nothing else run.")
+        return 1
+    libero_reference(results)
+    for start in range(first, LIBERO_READMIT_SEEDS.stop, 10):
+        if time.time() - STARTED > 9.5 * 3600:
+            print(f"deadline reached before seeds {start}-{LIBERO_READMIT_SEEDS.stop - 1}")
+            break
+        print(f"jetlag seeds {start}-{start + 9}", flush=True)
+        if sh(f"{common} --episodes 10 --seed0 {start} "
+              f"--out {results / f'libero_readmit_s{start}.csv'}") != 0:
+            print(f"JETLAG CHUNK FAILED at seed {start}")
+            break
+    record_trace("libero", "smolvla-libero-{hw}", has_gpu=True)
+    copy_traces_out()
+    sh(f"cd {REPO} && python scripts/analyze_libero_admission.py {results} "
+       "--seeds 100-199 --pattern 'libero_readmit_s*.csv'")
+    return 0
+
+
+def libero_parity_session() -> int:
+    """The action check, then (only on GO) admission attempt 3 on seeds 300-399."""
+    results = WORK / "results"
+    results.mkdir(parents=True, exist_ok=True)
+    go = sh(f"cd {REPO} && python scripts/libero_parity.py {results / 'parity'}") == 0
+    if not go:
+        print("PARITY NO-GO: attempt 3 not run (plan fixed 2026-12-28).")
+        return 0
+    return libero_admission3(results)
+
+
+def libero_followup_session() -> int:
+    """The D2 follow-up, then (only on GO) admission attempt 3 on seeds 300-399."""
+    results = WORK / "results"
+    results.mkdir(parents=True, exist_ok=True)
+    go = sh(f"cd {REPO} && python scripts/libero_followup.py {results / 'followup'}") == 0
+    if not go:
+        print("FOLLOWUP NO-GO: attempt 3 not run (plan fixed 2026-12-28).")
+        return 0
+    return libero_admission3(results)
+
+
+def libero_admission3(results: pathlib.Path) -> int:
+    """Admission attempt 3: jetlag on seeds 300-399 against the 2026-12-27 reference."""
+    common = (
+        f"cd {REPO} && python benchmarks/run.py --backend libero --device cuda "
+        f"--strategies receding_horizon --k 10 --window 10 --latencies-ms 0"
+    )
+    seeds = LIBERO_READMIT3_SEEDS
+    for start in range(seeds.start, seeds.stop, 10):
+        if time.time() - STARTED > 10.5 * 3600:
+            print(f"deadline reached before seeds {start}-{seeds.stop - 1}")
+            break
+        print(f"jetlag seeds {start}-{start + 9}", flush=True)
+        if sh(f"{common} --episodes 10 --seed0 {start} "
+              f"--out {results / f'libero_readmit3_s{start}.csv'}") != 0:
+            print(f"JETLAG CHUNK FAILED at seed {start}")
+            break
+    sh(f"cd {REPO} && python scripts/analyze_libero_admission.py {results} "
+       f"--reference {REPO / LIBERO_REFERENCE_DIR} --seeds {seeds.start}-{seeds.stop - 1} "
+       f"--pattern 'libero_readmit3_s*.csv'")
+    return 0
+
+
+def sh_until(cmd: str, stop_at: float) -> int | None:
+    """sh(), but the command is killed if it is still running at ``stop_at`` (epoch seconds).
+
+    Returns the exit code, or None if it was killed.
+    """
+    print(f"\n>> {cmd}", flush=True)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    tee = ["bash", "-o", "pipefail", "-c", f"( {cmd} ) 2>&1 | tee -a {LOG}"]
+    proc = subprocess.Popen(tee, start_new_session=True)
+    try:
+        return proc.wait(timeout=max(1.0, stop_at - time.time()))
+    except subprocess.TimeoutExpired:
+        killpg = getattr(os, "killpg", None)
+        if killpg is not None:
+            killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+        proc.wait()
+        return None
+
+
+def libero_grid_jobs(seeds: range) -> list[tuple[str, str]]:
+    """(name, run.py arguments) per block, in the order they run."""
+    jobs = []
+    for latency in LIBERO_GRID_ORDER:
+        for start in range(seeds.start, seeds.stop, LIBERO_BLOCK):
+            n = min(LIBERO_BLOCK, seeds.stop - start)
+            for strategy in LIBERO_GRID_STRATEGIES:
+                if latency == "trace":
+                    name = f"libero_trace_{strategy}_s{start}"
+                    extra = (f"--latencies-ms {LIBERO_TRACE_MEAN_MS} "
+                             f"--latency-model trace:builtin={LIBERO_TRACE},mode=sequential")
+                else:
+                    name = f"libero_v1_{strategy}_{latency}ms_s{start}"
+                    extra = f"--latencies-ms {latency}"
+                jobs.append((name, f"--strategies {strategy} --k 10 --window 10 {extra} "
+                                   f"--episodes {n} --seed0 {start}"))
+    return jobs
+
+
+def libero_grid_session(seeds: range) -> int:
+    """The libero/v1 grid and the trace experiment on ``seeds``, block by block, until done or
+    the stop time. Writes libero_grid_status.json listing finished, failed and remaining blocks.
+    """
+    results = WORK / "results"
+    (results / "libero").mkdir(parents=True, exist_ok=True)
+    (results / "libero_trace").mkdir(parents=True, exist_ok=True)
+    stop_at = STARTED + LIBERO_STOP_S
+    jobs = libero_grid_jobs(seeds)
+    status: dict = {"seeds": [seeds.start, seeds.stop - 1], "done": [], "failed": [],
+                    "killed": [], "not_started": []}
+    consecutive = 0
+    for i, (name, args) in enumerate(jobs):
+        if time.time() + LIBERO_BLOCK_GUARD_S > stop_at:
+            print(f"STOP TIME: {len(jobs) - i} blocks left for a follow-up session")
+            status["not_started"] = [n for n, _ in jobs[i:]]
+            break
+        if consecutive >= LIBERO_MAX_CONSECUTIVE_FAILURES:
+            print(f"{consecutive} blocks failed in a row; stopping")
+            status["not_started"] = [n for n, _ in jobs[i:]]
+            break
+        folder = results / ("libero_trace" if name.startswith("libero_trace") else "libero")
+        out = folder / f"{name}.csv"
+        print(f"[{i + 1}/{len(jobs)}] {name}  ({(time.time() - STARTED) / 3600:.2f} h)",
+              flush=True)
+        rc = sh_until(f"cd {REPO} && {LIBERO_RUN} {args} --out {out}", stop_at)
+        if rc is None:
+            print(f"KILLED at the stop time: {name}")
+            out.unlink(missing_ok=True)
+            status["killed"].append(name)
+            status["not_started"] = [n for n, _ in jobs[i + 1:]]
+            break
+        if rc != 0:
+            print(f"BLOCK FAILED: {name}")
+            out.unlink(missing_ok=True)
+            status["failed"].append(name)
+            consecutive += 1
+            continue
+        consecutive = 0
+        status["done"].append(name)
+    status["hours"] = round((time.time() - STARTED) / 3600, 2)
+    (results / "libero_grid_status.json").write_text(json.dumps(status, indent=2) + "\n")
+    print(f"LIBERO GRID: {len(status['done'])}/{len(jobs)} blocks done, "
+          f"{len(status['failed'])} failed, {len(status['killed'])} killed, "
+          f"{len(status['not_started'])} not started")
+    return 0
+
+
 def main() -> int:
     has_gpu = sh("nvidia-smi") == 0
     locate_project()
+    if MODE in LIBERO_GRID_HALVES:
+        if not has_gpu:
+            print("The LIBERO grid needs a GPU.")
+            return 1
+        install_libero()
+        pick_renderer()
+        return libero_grid_session(LIBERO_GRID_HALVES[MODE])
+    if MODE in ("libero_parity", "libero_followup", "libero_admit3"):
+        if not has_gpu:
+            print("The LIBERO checks need a GPU (the admission after them runs SmolVLA).")
+            return 1
+        install_libero()
+        pick_renderer()
+        if MODE == "libero_admit3":
+            results = WORK / "results"
+            results.mkdir(parents=True, exist_ok=True)
+            return libero_admission3(results)
+        if MODE == "libero_followup":
+            return libero_followup_session()
+        return libero_parity_session()
+    if MODE == "libero":
+        if not has_gpu:
+            print("The LIBERO session needs a GPU.")
+            return 1
+        install_libero()
+        pick_renderer()
+        return libero_session()
     install_dependencies()
     pick_renderer()
 
@@ -401,6 +771,9 @@ def main() -> int:
         sh("pip install -q imageio-ffmpeg")
         return video_and_profile()
 
+    if MODE == "traces":
+        return record_traces(has_gpu)
+
     if not has_gpu and CPU_SWEEP:
         return cpu_sweep()
 
@@ -436,6 +809,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout = _Tee(sys.stdout, LOG)
     try:
         code = main()
     finally:

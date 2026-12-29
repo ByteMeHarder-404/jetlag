@@ -34,6 +34,7 @@ scores 60/100 against the published 65.4%, in line with LeRobot's own
 from __future__ import annotations
 
 import threading
+import warnings
 from collections import deque
 from typing import Any
 
@@ -85,7 +86,15 @@ class LeRobotDiffusionBackend(Backend):
         seed: int = 0,
         full_horizon: bool = True,
         num_inference_steps: int | None = None,
+        _quiet: bool = False,
     ):
+        if not _quiet:
+            warnings.warn(
+                "LeRobotDiffusionBackend is deprecated and will be removed no earlier "
+                "than 0.5.0; use jetlag.backends.lerobot.LeRobotBackend",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         import torch  # noqa: PLC0415 — deliberately lazy
 
         try:

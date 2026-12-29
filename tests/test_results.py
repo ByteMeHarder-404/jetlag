@@ -131,7 +131,8 @@ def test_committed_results_all_load():
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent / "benchmarks" / "results"
-    for sub in ("aloha_curve", "pusht", "lerobot", "receding_horizon", "aloha_jitter"):
+    for sub in ("aloha_curve", "pusht", "lerobot", "receding_horizon", "aloha_jitter",
+                "libero", "libero_trace"):
         episodes = load_episodes(root / sub, dedupe=False)
         assert episodes, sub
         assert all(not math.isnan(e.latency_ms) for e in episodes)

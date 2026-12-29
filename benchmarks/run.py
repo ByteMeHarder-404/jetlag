@@ -140,7 +140,8 @@ def run_cell_batched(built, make_strategy, seeds, latency_for, space, executor_o
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--backend", choices=["mock", "gripper", "aloha", "pusht"], default="mock")
+    p.add_argument("--backend", choices=["mock", "gripper", "aloha", "pusht", "libero"],
+                   default="mock")
     p.add_argument("--policy", default=None, help="default: the preset's checkpoint")
     p.add_argument("--task", default=None, help="default: the preset's task")
     p.add_argument("--device", default=None, help="cuda / cpu; default auto")
@@ -174,7 +175,7 @@ def main() -> int:
                    help="lerobot_aligned blend_weight (LeRobot's default is 0.5)")
     p.add_argument("--batch", action="store_true",
                    help="run a cell's episodes side by side and batch the policy calls "
-                        "(presets that support it: pusht)")
+                        "(aloha, pusht and libero)")
     p.add_argument("--latency-model", default=None, metavar="SPEC",
                    help='correlated or measured latency, e.g. "ar1:cv=0.5,rho=0.8", '
                         '"two_state:slow_x=4", "trace:path=t.csv,mode=block"; its mean is '

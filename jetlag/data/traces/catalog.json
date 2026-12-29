@@ -1,0 +1,64 @@
+{
+  "traces": [
+    {
+      "name": "act-aloha-cpu",
+      "file": "act-aloha-cpu.csv",
+      "policy": "lerobot/act_aloha_sim_transfer_cube_human",
+      "revision": "ba73b2766f1371cdc133ca4efb97eb090d744625",
+      "hardware": "CPU (Intel(R) Xeon(R) CPU @ 2.20GHz)",
+      "device": "cpu",
+      "python": "3.13.18",
+      "n": 200,
+      "mean_ms": 521.283,
+      "lerobot": "0.7.1"
+    },
+    {
+      "name": "act-aloha-t4",
+      "file": "act-aloha-t4.csv",
+      "policy": "lerobot/act_aloha_sim_transfer_cube_human",
+      "revision": "ba73b2766f1371cdc133ca4efb97eb090d744625",
+      "hardware": "Tesla T4",
+      "device": "cuda",
+      "python": "3.13.16",
+      "n": 200,
+      "mean_ms": 108.024,
+      "lerobot": "0.7.1"
+    },
+    {
+      "name": "diffusion-pusht-cpu",
+      "file": "diffusion-pusht-cpu.csv",
+      "policy": "lerobot/diffusion_pusht",
+      "revision": "046fc281b07dcb97b191aaf3d48b457347f3dabe",
+      "hardware": "CPU (Intel(R) Xeon(R) CPU @ 2.20GHz)",
+      "device": "cpu",
+      "python": "3.13.18",
+      "n": 200,
+      "mean_ms": 11070.764,
+      "lerobot": "0.7.1"
+    },
+    {
+      "name": "diffusion-pusht-t4",
+      "file": "diffusion-pusht-t4.csv",
+      "policy": "lerobot/diffusion_pusht",
+      "revision": "046fc281b07dcb97b191aaf3d48b457347f3dabe",
+      "hardware": "Tesla T4",
+      "device": "cuda",
+      "python": "3.13.16",
+      "n": 200,
+      "mean_ms": 1824.36,
+      "lerobot": "0.7.1"
+    },
+    {
+      "name": "smolvla-libero-t4",
+      "file": "smolvla-libero-t4.csv",
+      "policy": "lerobot/smolvla_libero",
+      "revision": "1611e7bf8e0769ca05e39c7604fdee32a96dd82d",
+      "hardware": "Tesla T4",
+      "device": "cuda",
+      "python": "3.13.16",
+      "n": 200,
+      "mean_ms": 542.046,
+      "lerobot": "0.7.1"
+    }
+  ]
+}

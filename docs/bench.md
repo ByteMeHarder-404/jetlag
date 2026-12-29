@@ -16,29 +16,41 @@ result can be reproduced by someone else.
 $ jetlag bench list
 aloha-transfer-cube/v1     ACT on ALOHA cube transfer (MuJoCo), 50 Hz, chunk 100
 pusht/v1                   Diffusion Policy on Push-T, 10 Hz (one tick = 100 ms), chunk 15, k = 8 ...
+libero/v1                  SmolVLA on LIBERO-Spatial (MuJoCo, 20 Hz), chunk 50, k = 10
 mock/v1                    A goal-reaching stand-in with ALOHA's shapes
 ```
 
 A protocol fixes everything that decides a number. `jetlag bench show pusht/v1` prints it:
 
-| | `aloha-transfer-cube/v1` | `pusht/v1` |
-|---|---|---|
-| policy | `lerobot/act_aloha_sim_transfer_cube_human` @ `ba73b276` | `lerobot/diffusion_pusht` @ `046fc281` |
-| environment | `gym_aloha/AlohaTransferCube-v0`, 400 steps, 50 Hz | `gym_pusht/PushT-v0`, 10 Hz |
-| replan interval `k`, blend window | 20, 20 | 8, 8 |
-| baselines | open loop, receding horizon, temporal ensemble, latency-aware blend | the same, plus LeRobot's aligned merge (`blend_steps = 8`, `blend_weight = 0.5`) |
-| latencies | 0–1000 ms in steps of 100 | 0–700 ms in steps of 100 |
-| seeds | 200–249, the same in every cell | 200–249 |
-| validation | open loop at 0 ms, seeds 0–99, must contain 0.83 | receding horizon at 0 ms, seeds 0–99, must contain 0.654 |
-| primary tests | every pair of baselines at 0, 200 and 500 ms | the same |
-| primary L_max threshold | τ = 0.80 | τ_rel = 0.9 × own 0 ms success |
-| latency and scheduling | constant latency; each request waits for the previous one (`inflight="wait"`), unlimited servers | the same |
+| | `aloha-transfer-cube/v1` | `pusht/v1` | `libero/v1` |
+|---|---|---|---|
+| policy | `lerobot/act_aloha_sim_transfer_cube_human` @ `ba73b276` | `lerobot/diffusion_pusht` @ `046fc281` | `lerobot/smolvla_libero` @ `1611e7bf` |
+| environment | `gym_aloha/AlohaTransferCube-v0`, 400 steps, 50 Hz | `gym_pusht/PushT-v0`, 10 Hz | LIBERO-Spatial (10 tasks), 220 steps, 20 Hz |
+| replan interval `k`, blend window | 20, 20 | 8, 8 | 10, 10 |
+| baselines | open loop, receding horizon, temporal ensemble, latency-aware blend | the same, plus LeRobot's aligned merge (`blend_steps = 8`, `blend_weight = 0.5`) | open loop, receding horizon, temporal ensemble, latency-aware blend |
+| latencies | 0–1000 ms in steps of 100 | 0–700 ms in steps of 100 | 0, 200 and 500 ms |
+| seeds | 200–249, the same in every cell | 200–249 | 200–249 (trials 20–24 of every task) |
+| validation | open loop at 0 ms, seeds 0–99, must contain 0.83 | receding horizon at 0 ms, seeds 0–99, must contain 0.654 | receding horizon at 0 ms, seeds 300–399, must contain 0.90 (measured, see below) |
+| primary tests | every pair of baselines at 0, 200 and 500 ms | the same | every pair of baselines at 0 and 500 ms |
+| primary L_max threshold | τ = 0.80 | τ_rel = 0.9 × own 0 ms success | τ = 0.80 |
+| latency and scheduling | constant latency; each request waits for the previous one (`inflight="wait"`), unlimited servers | the same | the same |
 
 `mock/v1` runs in seconds with no simulator and no GPU. Use it to try the workflow; its numbers
 mean nothing.
 
-The ALOHA and Push-T protocols need the `lerobot`, `gym-aloha` / `gym-pusht` packages and, in
-practice, a GPU. [kaggle/README.md](../kaggle/README.md) runs them on Kaggle's free GPUs.
+In `libero/v1`, seed `s` is task `s % 10` and trial `s // 10`, and trial `t` starts from the
+suite's `t`-th initial state, so a block of ten seeds covers every task once. No published success
+rate describes this checkpoint, so its validation target was measured with LeRobot's own evaluator
+(`lerobot-eval`, LeRobot 0.7.1): 90/100, ten episodes per task, same horizon, rate and control
+mode. jetlag's driver scored 90/100 on the validation seeds. Both runs are in
+[`benchmarks/results/libero/validation`](../benchmarks/results/libero/validation/README.md), with
+the command that reproduces the comparison. The baseline episodes are in
+[`benchmarks/results/libero`](../benchmarks/results/libero/), so, as for the other protocols, you
+can run only your method and let the report pair it with them.
+
+The ALOHA and Push-T protocols need the `lerobot`, `gym-aloha` / `gym-pusht` packages, LIBERO
+needs `lerobot[libero]`, and all three need a GPU in practice. [kaggle/README.md](../kaggle/README.md)
+runs all three on Kaggle's free GPUs.
 
 ## Benchmark your method
 
@@ -109,7 +121,7 @@ It writes `<name>.md`, `<name>.json` (every number, for scripts and tables) and 
 Incomplete cells are listed under Warnings rather than silently dropped.
 
 Running the report on the committed results reproduces the published analysis exactly; the test
-suite checks this for both protocols.
+suite checks this for the ALOHA, Push-T and LIBERO protocols.
 
 ## Results format
 

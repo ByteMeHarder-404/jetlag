@@ -1,0 +1,6 @@
+backend,strategy,k,window,latency_ms,latency_ticks,latency_cv,realized_latency_ms,request_delay,blend_steps,blend_weight,seed,success,n_ticks,n_requests,n_switches,n_stalls,jerk,mean_boundary_jump,max_boundary_jump,wall_s,inflight,max_inflight,servers,latency_model,overhead_ms,effective_latency_ms,mean_action_age_ms,n_wasted
+libero,open_loop,10,10,542.0,11,0.0,543.244,0,,,205,1,91,2,1,10,4413.544085568669,0.446205545819078,0.446205545819078,52.241,wait,,,"trace(n=200,mode=sequential)",0.0,550.0,1415.3846153846152,0
+libero,open_loop,10,10,542.0,11,0.0,539.164,0,,,206,0,220,5,4,40,5861.244389161595,1.8807902383850899,2.3868863254774633,84.974,wait,,,"trace(n=200,mode=sequential)",0.0,550.0,1621.818181818182,0
+libero,open_loop,10,10,542.0,11,0.0,543.778,0,,,207,1,126,3,2,20,5254.8668525066305,0.7782962866082512,0.9570659951881839,57.114,wait,,,"trace(n=200,mode=sequential)",0.0,550.0,1511.111111111111,0
+libero,open_loop,10,10,542.0,11,0.0,532.459,0,,,208,0,220,5,4,40,6142.69905212863,1.6808226469810004,2.311186963960832,85.342,wait,,,"trace(n=200,mode=sequential)",0.0,550.0,1621.818181818182,0
+libero,open_loop,10,10,542.0,11,0.0,562.531,0,,,209,0,220,5,4,42,7145.831022260189,1.8274201150579943,2.3263493176300196,83.6,wait,,,"trace(n=200,mode=sequential)",0.0,575.0,1644.0909090909092,0

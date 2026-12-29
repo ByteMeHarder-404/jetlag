@@ -1,0 +1,6 @@
+backend,strategy,k,window,latency_ms,latency_ticks,latency_cv,realized_latency_ms,request_delay,blend_steps,blend_weight,seed,success,n_ticks,n_requests,n_switches,n_stalls,jerk,mean_boundary_jump,max_boundary_jump,wall_s,inflight,max_inflight,servers,latency_model,overhead_ms,effective_latency_ms,mean_action_age_ms,n_wasted
+libero,temporal_ensemble,10,10,200.0,4,0.0,200.0,0,,,225,1,100,10,9,0,2598.05442712165,0.04922484630861052,0.07965863461272474,55.252,wait,,,,0.0,200.0,405.0,0
+libero,temporal_ensemble,10,10,200.0,4,0.0,200.0,0,,,226,1,98,10,9,0,1292.1587255519007,0.05180157043923336,0.09425300977753594,48.75,wait,,,,0.0,200.0,404.5918367346939,0
+libero,temporal_ensemble,10,10,200.0,4,0.0,200.0,0,,,227,1,117,12,11,0,1639.767836591095,0.0372937615467912,0.14673054417146586,57.603,wait,,,,0.0,200.0,408.54700854700855,0
+libero,temporal_ensemble,10,10,200.0,4,0.0,200.0,0,,,228,1,94,10,8,0,1470.5999441548597,0.03706420305089518,0.06415428580891822,46.588,wait,,,,0.0,200.0,410.10638297872345,0
+libero,temporal_ensemble,10,10,200.0,4,0.0,200.0,0,,,229,0,220,22,21,0,2570.445743485789,0.1544287532210961,0.3962313562171753,96.407,wait,,,,0.0,200.0,415.90909090909093,0

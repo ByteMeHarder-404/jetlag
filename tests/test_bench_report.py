@@ -27,7 +27,7 @@ def ep(strategy="open_loop", latency=0.0, seed=0, success=True, **kw) -> Episode
 
 
 def test_registry():
-    assert set(PROTOCOLS) == {"aloha-transfer-cube/v1", "pusht/v1", "mock/v1"}
+    assert set(PROTOCOLS) == {"aloha-transfer-cube/v1", "pusht/v1", "libero/v1", "mock/v1"}
     assert bench.get("pusht/v1") is PROTOCOLS["pusht/v1"]
     with pytest.raises(ValueError, match="unknown protocol"):
         bench.get("pusht/v0")
@@ -215,6 +215,28 @@ def test_pusht_v1_reproduces_the_published_analysis():
     assert lmax["latency_aware_blend"] == (500.0, "[300, 700]")
     assert lmax["lerobot_aligned"] == (100.0, "[0, 500]")
     assert lmax["open_loop"] == (0.0, "[0, 300]")
+
+
+def test_libero_v1_reproduces_the_published_analysis():
+    r = analyze("libero/v1", load_episodes(RESULTS / "libero"))
+    assert (r.admission["k"], r.admission["n"]) == (90, 100) and r.admitted
+    assert not r.warnings
+    assert all(len(c) == 50 for s in r.cells.values() for c in s.values())
+    assert r.success("receding_horizon", 0) == pytest.approx(0.88)
+    assert r.success("open_loop", 500) == pytest.approx(0.30)
+    assert r.success("temporal_ensemble", 500) == pytest.approx(0.72)
+    primary = [c for c in r.comparisons if c.family == "Primary family"]
+    assert len(primary) == len(r.comparisons) == 12
+    significant = {(c.latency_ms, c.a, c.b) for c in primary if c.significant}
+    assert significant == {(500.0, "open_loop", s) for s in
+                           ("receding_horizon", "temporal_ensemble", "latency_aware_blend")}
+    ol_rh_0 = [c for c in primary if c.latency_ms == 0 and c.b == "receding_horizon"][0]
+    assert (ol_rh_0.a_only, ol_rh_0.b_only) == (1, 11)
+    assert ol_rh_0.p_holm == pytest.approx(0.0571, abs=1e-4)
+    lmax = {t["strategy"]: (t["abs"], t["abs_ci"], t["rel"]) for t in r.tolerances}
+    assert lmax["receding_horizon"] == (200.0, "[0, 200]", 200.0)
+    assert lmax["temporal_ensemble"] == ("below tau at 0 ms", "[below, 200]", 500.0)
+    assert lmax["open_loop"] == ("below tau at 0 ms", "[below, 0]", 200.0)
 
 
 def test_aloha_v1_reproduces_the_published_tolerance():

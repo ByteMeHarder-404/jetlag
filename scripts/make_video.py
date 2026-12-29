@@ -92,11 +92,11 @@ def build(backend: str, k: int, window: int):
 
         return env, policy_for, strategies
 
-    from jetlag.backends.lerobot_act import LeRobotACTBackend  # noqa: PLC0415
+    from jetlag.backends.lerobot import LeRobotBackend  # noqa: PLC0415
     from jetlag.sim import AlohaEnv  # noqa: PLC0415
 
     env = AlohaEnv()
-    policy = LeRobotACTBackend(
+    policy = LeRobotBackend(
         policy_path="lerobot/act_aloha_sim_transfer_cube_human", rate_hz=env.rate_hz
     )
     return env, (lambda seed: policy), strategies

@@ -36,3 +36,6 @@ recordings/**/frames/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Local run logs
+*.log

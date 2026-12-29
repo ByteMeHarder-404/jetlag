@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jetlag.backends.lerobot_act import LeRobotACTBackend  # noqa: E402
+from jetlag.backends.lerobot import LeRobotBackend  # noqa: E402
 from jetlag.sim import AlohaEnv  # noqa: E402
 
 
@@ -37,7 +37,7 @@ def main() -> int:
     args = p.parse_args()
 
     env = AlohaEnv()
-    backend = LeRobotACTBackend(policy_path=args.policy, rate_hz=env.rate_hz)
+    backend = LeRobotBackend(policy_path=args.policy, rate_hz=env.rate_hz)
     print(f"manual_normalization={backend.manual_normalization} "
           f"stats_for={sorted(backend.stats)}")
 

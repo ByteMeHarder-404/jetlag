@@ -3,7 +3,7 @@
 **Choose and tune how to run an action-chunking robot policy under inference latency.**
 
 [![CI](https://github.com/ByteMeHarder-404/jetlag/actions/workflows/ci.yml/badge.svg)](https://github.com/ByteMeHarder-404/jetlag/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.3.0-blue)](https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.4.0-blue)](https://github.com/ByteMeHarder-404/jetlag/blob/main/CHANGELOG.md)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/ByteMeHarder-404/jetlag/blob/main/pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/ByteMeHarder-404/jetlag/blob/main/LICENSE)
 
@@ -27,9 +27,9 @@ strategy holds up, how much latency each one tolerates, and how confident that a
   tolerates) with bootstrap intervals, and recommends a strategy for your target latency from paired
   seeds, stating when the data cannot separate the candidates.
 - **Benchmark protocols.** `jetlag bench` runs your execution method under a frozen, versioned
-  protocol (ACT on ALOHA, Diffusion Policy on Push-T) on the same seeds as the published baselines,
-  after checking the policy reproduces its published success; `jetlag report` gives the
-  pre-specified paired analysis.
+  protocol (ACT on ALOHA, Diffusion Policy on Push-T, SmolVLA on LIBERO) on the same seeds as the
+  published baselines, after checking the policy reproduces its reference success; `jetlag report`
+  gives the pre-specified paired analysis.
 - **Five strategies, one interface.** Open loop, receding horizon, temporal ensembling, latency-aware
   blending, and a port of LeRobot 0.7's aligned merge, all swappable behind one `Executor`.
 - **Realistic latency.** In milliseconds: constant, lognormal jitter, correlated (AR(1)) and
@@ -41,31 +41,38 @@ strategy holds up, how much latency each one tolerates, and how confident that a
 - **Graphs.** `jetlag plot` turns any results directory into success-against-latency curves,
   success-against-smoothness trade-offs and side-by-side comparisons, all with 95% intervals;
   `jetlag measure --plot` draws your latency trace, and `jetlag.plot.timeline` one episode.
-- **Any policy.** Anything that maps an observation to a chunk: LeRobot checkpoints (ACT and
-  Diffusion Policy backends included), your own model, or a remote API.
-- **Validated on real policies.** Benchmarks on LeRobot ACT (ALOHA) and Diffusion Policy (Push-T),
-  each reproducing the checkpoint's published success rate before any comparison.
+- **Any policy, any simulator.** One loader for LeRobot checkpoints (ACT, Diffusion Policy, pi0,
+  pi0.5, SmolVLA), your own model, or a remote API. A Gymnasium environment becomes a jetlag
+  environment with an observation mapping; LIBERO runs through `LiberoEnv`.
+- **Validated on real policies.** Benchmarks on LeRobot ACT (ALOHA), Diffusion Policy (Push-T) and
+  SmolVLA (LIBERO), each reproducing the checkpoint's reference success rate before any comparison:
+  the published one, or for SmolVLA the one LeRobot's own evaluator measures.
 - **Statistics built in.** Wilson intervals, isotonic fits, bootstrap, and exact paired tests with
   multiple-comparison correction; every benchmark analysis was specified before its data.
 - **Lightweight core.** The library depends only on NumPy; the test suite runs offline.
 
 ## Key results
 
-| | ACT on ALOHA, 500 ms | Diffusion Policy on Push-T, 500 ms |
-|---|---|---|
-| open loop | 0.57 | 0.52 |
-| receding horizon | 0.11 | **0.58** |
-| temporal ensembling | 0.74 | 0.44 |
-| latency-aware blending | **0.76** | **0.58** |
-| LeRobot aligned merge (blending on) | 0.42 | 0.46 |
+| | ACT on ALOHA, 500 ms | Diffusion Policy on Push-T, 500 ms | SmolVLA on LIBERO, 500 ms |
+|---|---|---|---|
+| open loop | 0.57 | 0.52 | 0.30 |
+| receding horizon | 0.11 | **0.58** | 0.64 |
+| temporal ensembling | 0.74 | 0.44 | **0.72** |
+| latency-aware blending | **0.76** | **0.58** | 0.66 |
+| LeRobot aligned merge (blending on) | 0.42 | 0.46 | not run |
 
 - **On ACT/ALOHA, the strategy decides the outcome.** At 500 ms, receding horizon collapses to 0.11
   while blending holds 0.76 (Holm-corrected p < 0.001), with 27× smaller seams. Blending also stays
   ahead of LeRobot's merge beyond 400 ms (+0.36 at 500 ms).
 - **On Diffusion Policy/Push-T, the ranking changes.** Receding horizon matches blending to 500 ms,
   and no strategy is significantly ahead on success.
-- **Blending is consistently the smoothest.** Lowest jerk on every benchmark, at every latency where
-  chunks overlap; on the diffusion policy, averaging strategies show about 2× the jerk of plain
+- **On SmolVLA/LIBERO, any replanning strategy holds up.** At 500 ms receding horizon, ensembling
+  and blending stay within 0.08 of each other; only open loop falls (0.30, Holm-corrected
+  p ≤ 0.005 against each). Under SmolVLA's measured inference times on a T4 (mean 542 ms), no
+  strategy beats receding horizon either.
+- **The smoothest strategy is policy-specific too.** Blending has the lowest jerk on ALOHA and
+  Push-T wherever chunks overlap; on SmolVLA temporal ensembling does, at about half receding
+  horizon's jerk. On the diffusion policy, averaging strategies show about 2× the jerk of plain
   replanning.
 
 The best strategy is policy-specific, which is why jetlag measures it on your policy rather than
@@ -87,8 +94,9 @@ pip install -e ".[api]"           # remote-API backend
 pip install -e ".[dev]"           # pytest, ruff, mypy
 ```
 
-The ALOHA and Push-T presets use LeRobot 0.7: `pip install "lerobot[dataset]" gym-aloha` or
-`pip install "lerobot[dataset,diffusion]" gym-pusht`. Python 3.10+.
+The ALOHA and Push-T presets use LeRobot: `pip install "lerobot[dataset]" gym-aloha` or
+`pip install "lerobot[dataset,diffusion]" gym-pusht`. LIBERO needs `pip install "lerobot[libero]"`.
+Python 3.10+.
 
 ## Quickstart
 
@@ -122,7 +130,9 @@ jetlag plot compare results/ --across inflight --latency-ms 500
 Runnable starting points, each a single file that runs in seconds on a CPU, are in
 [`examples/`](https://github.com/ByteMeHarder-404/jetlag/tree/main/examples): wrap your own
 policy, measure latency and tune, benchmark your own method, compare in-flight policies, draw
-every graph.
+every graph, or wrap your own simulator. A notebook that does the mock-preset quickstart with no
+GPU is in [`colab/quickstart.ipynb`](https://github.com/ByteMeHarder-404/jetlag/blob/main/colab/quickstart.ipynb).
+The API reference is published from this repository's docs workflow.
 
 Tune on your own policy and simulator:
 
@@ -201,6 +211,7 @@ orientation (slerp).
 |---|---|---|---|
 | ALOHA cube transfer | `lerobot/act_aloha_sim_transfer_cube_human` | 1,290 sweep + 2,200 curve + jitter, `request_delay` and merge studies | [ACT on ALOHA](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md#act-on-aloha) |
 | Push-T | `lerobot/diffusion_pusht` | 100 validation + 2,000 grid | [Diffusion Policy on Push-T](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md#diffusion-policy-on-push-t) |
+| LIBERO-Spatial | `lerobot/smolvla_libero` | 100 validation + 600 grid + 200 measured latency | [SmolVLA on LIBERO-Spatial](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md#smolvla-on-libero-spatial) |
 | Gripper pick-up (MuJoCo) | scripted chunk policy | 4,000 | [Scripted gripper](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/benchmarks.md#scripted-gripper-in-mujoco) |
 
 The gripper benchmark reproduces on a laptop CPU, compared episode by episode against the committed
@@ -212,13 +223,14 @@ python scripts/reproduce.py                # 4,000 episodes, ~10 min
 python scripts/reproduce.py --episodes 10  # quick check
 ```
 
-The ALOHA and Push-T benchmarks run on GPU via Kaggle; see [kaggle/README.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/kaggle/README.md).
+The ALOHA, Push-T and LIBERO benchmarks run on GPU via Kaggle; see [kaggle/README.md](https://github.com/ByteMeHarder-404/jetlag/blob/main/kaggle/README.md).
 
 ### Benchmark your own method
 
-Each learned-policy benchmark is a versioned protocol (`aloha-transfer-cube/v1`, `pusht/v1`) that
-fixes the checkpoint, latency grid, seeds, validation check and statistical tests. Write your
-method as a [`Strategy`](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/api.md#writing-a-strategy)
+Each learned-policy benchmark is a versioned protocol (`aloha-transfer-cube/v1`, `pusht/v1`,
+`libero/v1`) that fixes the checkpoint, latency grid, seeds, validation check and statistical tests.
+Write your method as a
+[`Strategy`](https://github.com/ByteMeHarder-404/jetlag/blob/main/docs/api.md#writing-a-strategy)
 and run it against the published baseline episodes:
 
 ```bash
@@ -243,7 +255,6 @@ deployment, such as LeRobot's async inference. Details of the simulation model a
 - Policy-aware execution methods that query the policy more than once per request (bidirectional
   decoding, inpainting), with their compute charged.
 - Real-Time Chunking.
-- VLA backends and LIBERO.
 - Reaction to mid-chunk world changes as a measured metric.
 
 ## Documentation
